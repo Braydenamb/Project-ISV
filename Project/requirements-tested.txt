@@ -1,0 +1,6 @@
+# Actual runtime versions used for the final software verification.
+# Not a portable-platform guarantee; use requirements.txt if wheels are unavailable.
+numpy==2.5.5
+matplotlib==3.11.2
+opencv-python==5.0.0.93
+tzdata==2026.6

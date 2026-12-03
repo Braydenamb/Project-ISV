@@ -12,7 +12,12 @@ def main():
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.goto("http://127.0.0.1:8765")
         page.wait_for_function("document.querySelector('#status').textContent.startsWith('Analysis ready')")
-        assert page.locator(".photo").count() == 7
+        page.wait_for_function("!photoBusy && !current().autoPending && !current().bestPending")
+        page.locator("#detectionMode").select_option("classic")
+        page.wait_for_function("!photoBusy && !current().pending")
+        listed = page.request.get("http://127.0.0.1:8765/api/photos").json()["photos"]
+        assert len(listed) >= 2, "Photo navigation smoke requires at least two input photos"
+        assert page.locator(".photo").count() == len(listed)
         assert not page.locator("#advanced").evaluate("el => el.open")
         assert not page.locator("#measurements").evaluate("el => el.open")
         assert page.locator("#threshold").is_visible()
@@ -20,7 +25,7 @@ def main():
         assert not page.locator("#histogram").is_visible()
         page.locator("#advanced > summary").click()
         assert page.locator("#minimum").is_visible()
-        assert page.locator("#minimum").input_value() == "93"
+        assert page.locator("#minimum").input_value() == str(listed[0]["min_area"])
         page.locator("#advanced > summary").click()
         page.locator("#measurements > summary").click()
         assert page.locator("#histogram").is_visible()

@@ -9,7 +9,126 @@ import cv2
 import numpy as np
 
 
-def analyze(image, threshold=127, min_area=30, roi=None, invert=False, blur=0):
+def analyze(image, threshold=127, min_area=30, roi=None, invert=False, blur=0, mode="classic"):
+    """Classic is unchanged; robust is opt-in and reports unconfirmed regions."""
+    if mode not in ("classic", "robust"):
+        raise ValueError("Mode must be classic or robust")
+    return _analyze_classic(image, threshold, min_area, roi, invert, blur, _robust=mode == "robust")
+
+
+def _robust_gray(gray, invert=False):
+    """Flat-field contrast in 0..255, NOT original camera intensity.
+
+    Opening uses a broad footprint on a bounded estimation grid. A bounded
+    local gain lifts dim bodies without stretching tiny sensor noise to white.
+    Grain masks stay full-resolution. Grains wider than half the ROI and dense
+    foreground without exposed background remain outside this flat-field model.
+    """
+    source = 255-gray if invert else gray
+    ratio = min(1., 256. / max(gray.shape))
+    small = cv2.resize(source, (max(1, round(gray.shape[1] * ratio)),
+                                max(1, round(gray.shape[0] * ratio))), interpolation=cv2.INTER_AREA)
+    size = max(3, round(max(15, min(gray.shape) // 2) * ratio) | 1)
+    background = cv2.morphologyEx(small, cv2.MORPH_OPEN,
+                                 cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size)))
+    local_contrast = cv2.subtract(small, background).astype(np.float32)
+    background = cv2.resize(background, (gray.shape[1], gray.shape[0]), interpolation=cv2.INTER_LINEAR)
+    contrast = cv2.subtract(source, background).astype(np.float32)
+    # Estimate only smooth fields at reduced resolution, never the grain mask.
+    envelope = cv2.GaussianBlur(local_contrast, (0, 0), size) * 2
+    envelope = cv2.resize(envelope, (gray.shape[1], gray.shape[0]), interpolation=cv2.INTER_LINEAR)
+    scale = np.maximum(envelope, max(8., float(np.percentile(contrast, 99)) * 0.55))
+    return np.clip(220 * contrast / scale, 0, 255).astype(np.uint8)
+
+
+def _shape(contour):
+    area = cv2.contourArea(contour)
+    hull = cv2.contourArea(cv2.convexHull(contour))
+    perimeter = cv2.arcLength(contour, True)
+    sides = sorted(cv2.minAreaRect(contour)[1])
+    return (area / hull if hull else 0,
+            4 * np.pi * area / perimeter**2 if perimeter else 0,
+            sides[1] / sides[0] if sides[0] else float("inf"))
+
+
+def _split_touching(contour, min_area, reference):
+    """Constrained distance watershed, called ONLY for suspected groups.
+
+    Connected high-distance cores, not local maxima, supply markers. A long
+    isolated ellipse therefore supplies one marker, not a row of false grains.
+    No split is accepted unless every lobe passes shape/area/coverage checks.
+    """
+    bx, by, bw, bh = cv2.boundingRect(contour)
+    region = np.zeros((bh+4, bw+4), np.uint8)
+    offset = np.array([[[bx-2, by-2]]], dtype=contour.dtype)
+    cv2.drawContours(region, [contour-offset], -1, 255, cv2.FILLED)
+    distance = cv2.distanceTransform(region, cv2.DIST_L2, 5)
+    # A shallow but genuine neck may connect the 65% cores. Escalate only
+    # until distinct connected cores appear; never seed local peak rows.
+    for level in (0.65, 0.75, 0.85):
+        cores = (distance > distance.max() * level).astype(np.uint8)
+        count, labels = cv2.connectedComponents(cores)
+        if count > 2:
+            break
+    if not 2 <= count-1 <= 8:
+        return []
+    markers = np.zeros(region.shape, np.int32)
+    markers[region == 0] = 1
+    markers[labels > 0] = labels[labels > 0] + 1
+    # A flat interior with a hard silhouette ridge prevents background leakage.
+    # OpenCV watershed uses image gradients, not scalar topographic heights;
+    # passing inverse-distance as intensity creates spurious interior ridges.
+    cv2.watershed(cv2.cvtColor(region, cv2.COLOR_GRAY2BGR), markers)
+    pieces = []
+    for label in range(2, count+1):
+        part = ((markers == label) & (region > 0)).astype(np.uint8)
+        outlines, _ = cv2.findContours(part, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        if len(outlines) != 1:
+            return []
+        piece = outlines[0] + offset
+        area = cv2.contourArea(piece)
+        solidity, compactness, aspect = _shape(piece)
+        if (area < min_area or solidity < 0.88 or compactness < 0.12
+                or not 1.3 <= aspect <= 8
+                or (reference and not 0.45 * reference <= area <= 1.6 * reference)):
+            return []
+        pieces.append(piece)
+    areas = [cv2.contourArea(piece) for piece in pieces]
+    if min(areas) / max(areas) < 0.5 or sum(areas) / cv2.contourArea(contour) < 0.80:
+        return []
+    return pieces
+
+
+def _robust_contours(contours, min_area, binary):
+    references = [cv2.contourArea(c) for c in contours
+                  if cv2.contourArea(c) >= min_area and _shape(c)[0] >= 0.92
+                  and 1.5 <= _shape(c)[2] <= 8]
+    reference = float(np.median(references)) if len(references) >= 3 else None
+    prepared, reviews = [], []
+    for contour in contours:
+        area = cv2.contourArea(contour)
+        solidity, compactness, _ = _shape(contour)
+        bx, by, bw, bh = cv2.boundingRect(contour)
+        h, w = binary.shape
+        if area < min_area or area <= 0 or bx == 0 or by == 0 or bx+bw == w or by+bh == h:
+            prepared.append(contour)  # Main loop retains exclusion semantics.
+            continue
+        region = np.zeros((bh, bw), np.uint8)
+        cv2.drawContours(region, [contour - [bx, by]], -1, 255, cv2.FILLED)
+        fraction = cv2.countNonZero(cv2.bitwise_and(binary[by:by+bh, bx:bx+bw], region)) / cv2.countNonZero(region)
+        if solidity < 0.55 or compactness < 0.08 or fraction < 0.35:
+            reviews.append((contour, "rejected_background: sparse or branching texture"))
+            continue
+        suspected = solidity < 0.92 or (reference and area > 1.55 * reference)
+        pieces = _split_touching(contour, min_area, reference) if suspected and area >= min_area else []
+        if suspected and area >= min_area and not pieces:
+            reviews.append((contour, "uncertain_touching_group: insufficient split evidence"))
+        else:
+            prepared.extend(pieces or [contour])
+    return prepared, reviews
+
+
+def _analyze_classic(image, threshold=127, min_area=30, roi=None, invert=False, blur=0, _robust=False):
     if image is None or image.dtype != np.uint8 or image.ndim != 3 or image.shape[2] != 3:
         raise ValueError("Expected a uint8 BGR image")
     if not 0 <= threshold <= 255 or min_area < 0:
@@ -23,23 +142,32 @@ def analyze(image, threshold=127, min_area=30, roi=None, invert=False, blur=0):
     gray = cv2.cvtColor(image[y:y+h, x:x+w], cv2.COLOR_BGR2GRAY)
     if blur:
         gray = cv2.GaussianBlur(gray, (blur, blur), 0)
-    mode = cv2.THRESH_BINARY_INV if invert else cv2.THRESH_BINARY
+    if _robust:
+        gray = _robust_gray(gray, invert)
+    mode = cv2.THRESH_BINARY_INV if invert and not _robust else cv2.THRESH_BINARY
     _, binary = cv2.threshold(gray, threshold, 255, mode)
     contours, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    reviews = []
+    if _robust:
+        contours, reviews = _robust_contours(contours, min_area, binary)
     contours = sorted(contours, key=lambda c: (cv2.boundingRect(c)[1], cv2.boundingRect(c)[0]))
     overlay = image.copy()
     mask = np.zeros((height, width), np.uint8)
     accepted = np.zeros((h, w), np.uint8)
     particles = []
     border_count = 0
-    background_count = 0
+    background_count = sum(reason.startswith("rejected_background") for _, reason in reviews)
     for contour in contours:
         area = cv2.contourArea(contour)
         if area < min_area or area <= 0:
+            if _robust:
+                reviews.append((contour, "rejected_min_area: below minimum contour area"))
             continue
         bx, by, bw, bh = cv2.boundingRect(contour)
         if bx == 0 or by == 0 or bx + bw == w or by + bh == h:
             border_count += 1
+            if _robust:
+                reviews.append((contour, "rejected_border: truncated by ROI"))
             continue
         # Rice candidates should not be branching texture or sparse bright rings.
         # These conservative shape checks are not a semantic rice classifier.
@@ -73,22 +201,41 @@ def analyze(image, threshold=127, min_area=30, roi=None, invert=False, blur=0):
                     (round(particle["cx_px"]), round(particle["cy_px"])),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 1, cv2.LINE_AA)
     cv2.rectangle(overlay, (x, y), (x+w-1, y+h-1), (255, 160, 0), 1)
-    return {"particles": particles, "overlay": overlay, "mask": mask, "mask_numbered": mask_numbered,
+    review_regions = []
+    for contour, reason in sorted(reviews, key=lambda item: (cv2.boundingRect(item[0])[1], cv2.boundingRect(item[0])[0])):
+        bx, by, bw, bh = cv2.boundingRect(contour)
+        review_regions.append({"x": x+bx, "y": y+by, "width": bw, "height": bh, "reason": reason})
+        color = (0, 0, 255) if reason.startswith("rejected") else (0, 255, 255)
+        cv2.drawContours(overlay, [contour + np.array([[[x, y]]], dtype=contour.dtype)], -1, color, 2)
+    result = {"particles": particles, "overlay": overlay, "mask": mask, "mask_numbered": mask_numbered,
             "binary": binary, "border_excluded": border_count,
             "background_excluded": background_count,
             "background_filter": {"min_solidity": 0.55, "min_compactness": 0.08, "min_foreground_fraction": 0.35},
             "roi": [x, y, w, h], "threshold": threshold,
             "min_area_px2": min_area, "invert": invert, "blur": blur}
+    if _robust:
+        result.update(mode="robust", review_regions=review_regions, review_count=len(review_regions),
+                      robust_algorithm_version="bounded-flatfield-connected-cores-v2",
+                      threshold_space="normalized foreground contrast 0..255; 255 is empty")
+    return result
 
 
-def starting_threshold(image, blur=0, roi=None):
-    """Otsu provides a starting value, not a guarantee of correct segmentation."""
+def starting_threshold(image, blur=0, roi=None, mode="classic", invert=False):
+    """Otsu starting value; robust uses normalized contrast, not raw intensity.
+
+    Robust values are 0..255 after exactly the preprocessing used by analyze
+    including foreground polarity when invert is enabled.
+    """
+    if mode not in ("classic", "robust"):
+        raise ValueError("Mode must be classic or robust")
     if roi is not None:
         x, y, w, h = roi
         image = image[y:y+h, x:x+w]
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     if blur:
         gray = cv2.GaussianBlur(gray, (blur, blur), 0)
+    if mode == "robust":
+        gray = _robust_gray(gray, invert)
     value, _ = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
     return int(value)
 
@@ -182,7 +329,8 @@ def save_result(result, source, directory):
         if not cv2.imwrite(str(directory / f"{name}.png"), result[name]):
             raise OSError(f"Could not save {name}")
     with (directory / "particles.csv").open("w", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=["id", "area_px2", "cx_px", "cy_px"])
+        writer = csv.DictWriter(stream, fieldnames=["id", "area_px2", "cx_px", "cy_px"]
+                                + (["area_mm2"] if "calibration" in result else []))
         writer.writeheader()
         writer.writerows(result["particles"])
     metadata = {k: v for k, v in result.items() if k not in ("overlay", "mask", "mask_numbered", "binary")}

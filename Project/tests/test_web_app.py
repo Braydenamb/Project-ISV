@@ -11,10 +11,48 @@ from urllib.error import HTTPError
 import cv2
 import numpy as np
 
-from web_app import create_server
+from web_app import create_server, initial_photo_threshold
+from particle_counter import analyze
 
 
 class WebTests(unittest.TestCase):
+    def test_dark_photo_initial_threshold_and_manual_override(self):
+        image = np.full((120, 160, 3), 8, np.uint8)
+        cv2.ellipse(image, (50, 60), (20, 8), 25, 0, 360, (55, 55, 55), -1)
+        self.assertEqual(len(analyze(image, threshold=127)["particles"]), 0)
+        threshold = initial_photo_threshold(image)
+        self.assertTrue(8 < threshold < 55)
+        self.assertEqual(len(analyze(image, threshold=threshold, blur=5)["particles"]), 1)
+        self.assertEqual(initial_photo_threshold(image, reviewed=127), 127)
+        self.assertEqual(initial_photo_threshold(image, reviewed=0), 0)
+        self.assertEqual(initial_photo_threshold(np.zeros_like(image)), 127)
+        self.assertEqual(initial_photo_threshold(np.full_like(image, 50)), 127)
+        self.assertEqual(initial_photo_threshold(np.full_like(image, 200)), 127)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cv2.imwrite(str(root / "dark.png"), image)
+            server = create_server(root, root / "results", 0)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            address = f"http://127.0.0.1:{server.server_port}"
+            try:
+                with urlopen(address + "/api/photos") as response:
+                    photo = json.load(response)["photos"][0]
+                self.assertEqual(photo["threshold"], threshold)
+                def count(value):
+                    body = dict(id=0, threshold=value, min_area=30, blur=5)
+                    request = Request(address + "/api/analyze", data=json.dumps(body).encode(),
+                                      headers={"Content-Type": "application/json"})
+                    with urlopen(request) as response:
+                        return len(json.load(response)["particles"])
+                self.assertEqual(count(photo["threshold"]), 1)
+                self.assertEqual(count(127), 0)  # Never silently replace manual settings.
+                self.assertEqual(count(photo["threshold"]), 1)
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join()
+
     def test_camera_analysis_validation_and_snapshot_exports(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -65,7 +103,7 @@ class WebTests(unittest.TestCase):
                 connection = HTTPConnection("127.0.0.1", server.server_port, timeout=5)
                 try:
                     connection.putrequest("POST", "/api/camera/analyze")
-                    connection.putheader("Content-Length", str(2 * 1024 * 1024 + 1))
+                    connection.putheader("Content-Length", str(24 * 1024 * 1024 + 1))
                     connection.endheaders()
                     response = connection.getresponse()
                     self.assertEqual(response.status, 400)

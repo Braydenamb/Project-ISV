@@ -1,0 +1,4 @@
+# Optional Linux USB access for the ISV microscope observed as 0547:6512.
+# Install before 73-seat-late.rules so active-seat uaccess ACLs are applied.
+# Narrower than the vendor's all-0547/all-04b4 MODE=0666 rule.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0547", ATTR{idProduct}=="6512", MODE="0660", GROUP="video", TAG+="uaccess"

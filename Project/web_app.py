@@ -13,29 +13,34 @@ import cv2
 import numpy as np
 
 from particle_counter import analyze, save_photo, save_result, starting_threshold
+from toup_camera import ToupCamera, CameraError
+from web_io import MAX_BODY, decode_raster, import_photo, scale_parameters, apply_scale, archive_export
 
 ROOT = Path(__file__).resolve().parent
 
 
+def initial_photo_threshold(image, reviewed=None):
+    """Recover an empty default mask on dark, unreviewed photos only."""
+    if reviewed is not None:
+        return reviewed
+    gray = cv2.GaussianBlur(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), (5, 5), 0)
+    if int(gray.max()) <= 127 and int(gray.max()) > int(gray.min()):
+        return starting_threshold(image, blur=5)
+    return 127
+
+
 def camera_image(data):
-    frame = data.get("frame")
-    if not isinstance(frame, str) or not frame.startswith("data:image/jpeg;base64,"):
-        raise ValueError("Expected a JPEG camera frame")
-    try:
-        raw = base64.b64decode(frame.split(",", 1)[1], validate=True)
-    except ValueError:
-        raise ValueError("Invalid camera frame encoding") from None
-    image = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR) if raw else None
-    if image is None or max(image.shape[:2]) > 960:
-        raise ValueError("Camera frame must be a decodable image no larger than 960 pixels per side")
-    return image
+    return decode_raster(data.get("frame"), jpeg_only=True)[0]
 
 
-def parameters(data):
+def parameters(data) -> dict:
     threshold = data.get("threshold", 127)
     minimum = data.get("min_area", 30)
     blur = data.get("blur", 5)
     roi = data.get("roi")
+    mode = data.get("mode", "classic")
+    if not isinstance(mode, str) or mode not in ("classic", "robust"):
+        raise ValueError("Detection mode must be classic or robust")
     if type(threshold) is not int or not 0 <= threshold <= 255:
         raise ValueError("Threshold must be an integer from 0 to 255")
     if type(minimum) not in (int, float) or not math.isfinite(minimum) or minimum < 0:
@@ -46,18 +51,29 @@ def parameters(data):
         raise ValueError("ROI must contain four integer coordinates")
     if type(data.get("invert", False)) is not bool:
         raise ValueError("Invert must be boolean")
-    return dict(threshold=threshold, min_area=minimum, blur=blur, roi=roi, invert=data.get("invert", False))
+    return dict(threshold=threshold, min_area=minimum, blur=blur, roi=roi, invert=data.get("invert", False), mode=mode)
 
 
 class Handler(BaseHTTPRequestHandler):
-    def send(self, content, content_type="application/json", status=200):
+    server: "DashboardServer"  # pyright: ignore[reportIncompatibleVariableOverride]
+
+    def local_origin(self):
+        allowed = f"http://127.0.0.1:{self.server.server_port}"
+        return (self.headers.get("Origin") in (None, allowed, f"http://localhost:{self.server.server_port}")
+                and self.headers.get("Sec-Fetch-Site") != "cross-site")
+
+    def send(self, content, content_type="application/json", status=200, attachment=None):
         if content_type == "application/json":
             content = json.dumps(content).encode()
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(content)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        if attachment is not None:
+            self.send_header("Content-Disposition", f'attachment; filename="{attachment}"')
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
         self.end_headers()
         self.wfile.write(content)
 
@@ -73,17 +89,38 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlparse(self.path)
         try:
-            if parsed.path == "/api/photos":
+            if parsed.path.startswith("/api/sdk/") and not self.local_origin():
+                self.send({"error": "Foreign origin rejected"}, status=403)
+            elif parsed.path == "/api/sdk/devices":
+                self.send(self.server.sdk_camera.devices())
+            elif parsed.path == "/api/sdk/frame":
+                self.send(self.server.sdk_camera.frame())
+            elif parsed.path == "/api/download":
+                if not self.local_origin():
+                    self.send({"error": "Foreign origin rejected"}, status=403)
+                    return
+                tokens = parse_qs(parsed.query).get("token", [])
+                entry = self.server.downloads.get(tokens[0]) if len(tokens) == 1 else None
+                if entry is None:
+                    self.send({"error": "Unknown download token"}, status=404)
+                    return
+                archive, filename = entry
+                self.send(archive.read_bytes(), "application/zip", attachment=filename.replace('"', "_"))
+            elif parsed.path == "/api/photos":
                 settings_path = ROOT / "dokumentasi/photo_settings.json"
                 settings = json.loads(settings_path.read_text()) if settings_path.exists() else {}
                 photos = []
+                warnings = []
                 for i, path in enumerate(self.server.photos):
                     image = cv2.imread(str(path))
                     if image is None:
-                        raise ValueError(f"Cannot decode {path.name}")
-                    photos.append({"id": i, "name": path.name, "threshold": settings.get(path.name, 127),
+                        warnings.append({"id": i, "name": self.server.photo_names.get(i, path.name), "error": "Photo could not be decoded"})
+                        continue
+                    photos.append({"id": i, "name": self.server.photo_names.get(i, path.name),
+                                   "width": image.shape[1], "height": image.shape[0],
+                                   "threshold": initial_photo_threshold(image, settings.get(path.name)),
                                    "min_area": round(image.shape[0] * image.shape[1] * 0.00004)})
-                self.send({"folder": str(self.server.folder), "photos": photos})
+                self.send({"folder": str(self.server.folder), "photos": photos, "warnings": warnings})
             elif parsed.path == "/api/image":
                 _, image = self.photo(int(parse_qs(parsed.query)["id"][0]))
                 # Display copies only. Analysis and ROI coordinates use the original resolution.
@@ -97,42 +134,81 @@ class Handler(BaseHTTPRequestHandler):
                 self.send((ROOT / "web" / name).read_bytes(), mime)
             else:
                 self.send({"error": "Not found"}, status=404)
-        except (ValueError, KeyError, IndexError) as error:
+        except CameraError as error:
+            self.send({"error": str(error)}, status=503)
+        except (ValueError, KeyError, IndexError, cv2.error) as error:
             self.send({"error": str(error)}, status=400)
+        except OSError:
+            self.send({"error": "Requested file is unavailable"}, status=404)
 
     def do_POST(self):
         # Local tool, not a public hosting server. Reject foreign browser origins.
-        allowed = f"http://127.0.0.1:{self.server.server_port}"
-        if self.headers.get("Origin") not in (None, allowed, f"http://localhost:{self.server.server_port}"):
+        if not self.local_origin():
             self.send({"error": "Foreign origin rejected"}, status=403)
+            return
+        if self.path not in ("/api/upload", "/api/sdk/start", "/api/sdk/stop",
+                             "/api/analyze", "/api/auto", "/api/recommend", "/api/save",
+                             "/api/camera/analyze", "/api/camera/auto", "/api/camera/save"):
+            self.send({"error": "Not found"}, status=404)
             return
         try:
             length = int(self.headers.get("Content-Length", 0))
             camera = self.path in ("/api/camera/analyze", "/api/camera/auto", "/api/camera/save")
-            if not 0 < length <= (2 * 1024 * 1024 if camera else 16384):
+            if not 0 < length <= (MAX_BODY if camera or self.path == "/api/upload" else 16384):
                 raise ValueError("Invalid request size")
             data = json.loads(self.rfile.read(length))
             if not isinstance(data, dict):
                 raise ValueError("Expected a JSON object")
+            if self.path == "/api/upload":
+                identifier, name, image = import_photo(self.server, data)
+                self.send({"photo": {"id": identifier, "name": name,
+                           "width": image.shape[1], "height": image.shape[0],
+                           "threshold": initial_photo_threshold(image),
+                           "min_area": round(image.shape[0] * image.shape[1] * 0.00004)}})
+                return
+            if self.path == "/api/sdk/start":
+                self.send(self.server.sdk_camera.start(data.get("id")))
+                return
+            if self.path == "/api/sdk/stop":
+                self.server.sdk_camera.stop()
+                self.send({"stopped": True})
+                return
             if camera:
                 image = camera_image(data)
             else:
                 path, image = self.photo(data.get("id"))
             params = parameters(data)
+            calibration = scale_parameters(data)
+            if self.path in ("/api/auto", "/api/camera/auto", "/api/recommend"):
+                if params["roi"] is not None:
+                    x, y, w, h = params["roi"]
+                    if x < 0 or y < 0 or w <= 0 or h <= 0 or x + w > image.shape[1] or y + h > image.shape[0]:
+                        raise ValueError("ROI must lie inside the image")
+                if self.path == "/api/recommend":
+                    from auto_detection import recommend_detection
+                    self.send(recommend_detection(image, min_area=params["min_area"], blur=params["blur"],
+                                                  roi=params["roi"], invert=params["invert"]))
+                else:
+                    self.send({"threshold": starting_threshold(image, params["blur"], params["roi"], mode=params["mode"], invert=params["invert"])})
+                return
             result = analyze(image, **params)
-            if self.path in ("/api/auto", "/api/camera/auto"):
-                self.send({"threshold": starting_threshold(image, params["blur"], params["roi"])})
-            elif self.path == "/api/camera/save":
+            apply_scale(result, calibration)
+            if self.path in ("/api/save", "/api/camera/save"):
+                result["mode"] = params["mode"]
+            if self.path == "/api/camera/save":
                 destination = self.server.output / "camera" / uuid4().hex
                 destination.mkdir(parents=True)
                 source = destination / "original.png"
                 if not cv2.imwrite(str(source), image):
                     raise OSError("Could not save camera frame")
                 save_result(result, source, destination)
-                self.send({"output": str(destination), "count": len(result["particles"])})
+                download_url = archive_export(self.server, destination, image, "camera")
+                self.send({"output": str(destination), "count": len(result["particles"]), "download_url": download_url})
             elif self.path == "/api/save":
-                destination = save_photo(result, path, self.server.output)
-                self.send({"output": str(destination), "count": len(result["particles"])})
+                source = self.server.photos[data["id"]]
+                destination = save_photo(result, source, self.server.output)
+                download_url = archive_export(self.server, destination, image, self.server.photo_names.get(data["id"], source.name))
+                self.send({"output": str(destination), "count": len(result["particles"]), "download_url": download_url})
             elif self.path in ("/api/analyze", "/api/camera/analyze"):
                 images = {}
                 for key in ("overlay", "mask_numbered"):
@@ -143,23 +219,64 @@ class Handler(BaseHTTPRequestHandler):
                     images[key] = "data:image/png;base64," + base64.b64encode(cv2.imencode(".png", display)[1]).decode()
                 areas = [p["area_px2"] for p in result["particles"]]
                 counts, edges = np.histogram(areas, bins=min(10, len(areas))) if areas else ([], [])
-                self.send({"particles": result["particles"], "border_excluded": result["border_excluded"],
+                self.send({**({"calibration": calibration} if calibration is not None else {}),
+                           "particles": result["particles"], "border_excluded": result["border_excluded"],
                            "background_excluded": result["background_excluded"],
+                           "mode": result.get("mode", params["mode"]),
+                           "review_regions": result.get("review_regions", []),
+                           "review_count": result.get("review_count", 0),
                            "width": image.shape[1], "height": image.shape[0], "roi": result["roi"],
                            "images": images, "histogram": {"counts": list(map(int, counts)), "edges": list(map(float, edges))}})
             else:
                 self.send({"error": "Not found"}, status=404)
-        except (ValueError, TypeError, KeyError, cv2.error) as error:
+        except CameraError as error:
+            self.send({"error": str(error)}, status=503)
+        except (ValueError, TypeError, KeyError, OverflowError, cv2.error) as error:
             self.send({"error": str(error)}, status=400)
         except OSError as error:
             self.send({"error": str(error)}, status=500)
 
 
-def create_server(folder, output, port=8765):
-    server = HTTPServer(("127.0.0.1", port), Handler)
-    server.folder = Path(folder).resolve()
-    server.photos = sorted(p for p in server.folder.iterdir() if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff") and p.is_file())
-    server.output = Path(output)
+class DashboardServer(HTTPServer):
+    sdk_camera: ToupCamera
+    folder: Path
+    photos: list[Path]
+    output: Path
+    photo_names: dict[int, str]
+    downloads: dict[str, tuple[Path, str]]
+
+    def server_close(self):
+        try:
+            if hasattr(self, "sdk_camera"):
+                self.sdk_camera.stop()
+        finally:
+            super().server_close()
+
+
+def create_server(folder, output, port=8765, sdk_camera=None):
+    folder = Path(folder).resolve()
+    output = Path(output).resolve()
+    photos = sorted(p for p in folder.glob('*') if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff") and p.is_file())
+    imports = sorted(p for p in (output / '_imports').glob('*.png') if p.is_file() and not p.is_symlink())
+    photos.extend(p for p in imports if p not in photos)
+    server = DashboardServer(("127.0.0.1", port), Handler)
+    server.sdk_camera = sdk_camera if sdk_camera is not None else ToupCamera()
+    server.folder = folder
+    server.photos = photos
+    server.output = output
+    server.photo_names = {i: p.name for i, p in enumerate(server.photos)}
+    for identifier, path in enumerate(server.photos):
+        if path not in imports:
+            continue
+        try:
+            metadata = path.with_suffix('.json')
+            if not metadata.is_symlink() and metadata.stat().st_size <= 2048:
+                name = json.loads(metadata.read_text(encoding='utf-8')).get('name')
+                if isinstance(name, str) and name.strip():
+                    server.photo_names[identifier] = name[:120]
+        except (OSError, ValueError, AttributeError):
+            pass
+    server.downloads = {}
     return server
 
 

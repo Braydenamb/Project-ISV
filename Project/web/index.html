@@ -1,15 +1,107 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Grain / Rice analysis workspace</title><link rel="stylesheet" href="/style.css"></head>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f6f6f2">
+  <title>Grain — Rice counter · Photo inspection workstation</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
 <body>
-<aside class="sidebar"><div class="brand"><span class="mark">◒</span><div>grain<span class="sub">PARTICLE ANALYSIS</span></div></div>
-<button id="cameraStart">Start live camera</button><button id="cameraStop" disabled>Stop camera</button><p id="cameraInfo" class="muted small">Camera frames stay on this computer. Count is per frame, not a running total.</p><video id="cameraVideo" autoplay muted playsinline hidden></video>
-<div class="library-heading">PHOTO LIBRARY <span id="photoCount">0</span></div><p class="muted small">Your local photographs. Originals stay unchanged.</p><nav id="photos" aria-label="Photo library"></nav>
-<div class="sidebar-note"><span class="dot"></span> LOCAL WORKSPACE<p>No cloud uploads. Python + OpenCV.</p></div></aside>
-<main><header><div><h1>Rice counter</h1><p class="muted">Choose a photo, adjust the threshold, then save.</p></div><button id="save" class="primary" disabled>↓ Save analysis</button></header>
-<div class="photo-bar"><div><span class="dot"></span> <strong id="filename">Loading photographs…</strong><span id="saveState" class="badge">Not saved</span></div><div><button id="previous" aria-label="Previous photo">←</button><span id="position"></span><button id="next" aria-label="Next photo">→</button></div></div>
-<section class="count-summary" aria-label="Analysis summary"><div><strong id="count">—</strong> detected objects <span class="muted small">· <span id="border">—</span> boundary objects excluded · <span id="background">—</span> irregular / sparse regions excluded</span></div><span class="muted small">Area in px² · Uncalibrated</span></section>
-<div class="workspace"><section class="panel viewer"><div class="panel-heading"><div><h2>Sample inspection</h2><span class="muted small">Drag on the image to select a region of interest</span></div><div class="tabs" role="group" aria-label="Image view"><button class="active" data-view="overlay">Detections</button><button data-view="original">Original</button><button data-view="mask_numbered">Mask</button></div></div><div class="image-stage"><canvas id="viewer" aria-label="Rice image; drag to select ROI"></canvas><span id="imageHint">Loading image…</span></div><div class="viewer-footer"><span id="roiLabel">ROI: full image</span><button id="reset">Reset ROI</button></div></section>
-<section class="panel controls"><div class="panel-heading"><h2>Adjust detection</h2></div><label for="threshold">Threshold <input id="thresholdNumber" aria-label="Threshold value" type="number" min="0" max="255" value="127"></label><input id="threshold" type="range" min="0" max="255" value="127"><div class="range-labels"><span>0 · Dark</span><span>255 · Light</span></div><p class="muted small">Adjust until each grain has its own outline. Use + / − on the keyboard.</p><details id="advanced"><summary>Advanced settings</summary><div class="advanced-fields"><button id="auto" class="wide">Auto starting threshold</button><p class="muted small">A starting point only. Check the mask.</p><label for="minimum">Minimum area (px²)</label><input id="minimum" type="number" min="0" step="10" value="374"><label for="blur">Noise smoothing</label><select id="blur"><option value="0">None</option><option value="3">Gaussian · 3 × 3</option><option value="5" selected>Gaussian · 5 × 5</option><option value="7">Gaussian · 7 × 7</option></select><label class="checkbox"><input type="checkbox" id="invert"> Dark grains on a bright background</label></div></details><div class="tip">Touching grains may count as one. Always inspect the outlines.</div></section></div>
-<details id="measurements" class="measurement-details"><summary>Measurements &amp; histogram</summary><p class="muted small">Mean contour area: <strong id="mean">—</strong> px² · No physical calibration</p><div class="analysis-grid"><section class="panel"><div class="panel-heading"><h2>Area distribution</h2><span class="muted small">Image-space measurements</span></div><svg id="histogram" viewBox="0 0 600 230" role="img" aria-label="Histogram of particle contour areas"></svg><p class="chart-label">Contour area (px²) → · Vertical axis: particle count</p></section><section class="panel"><div class="panel-heading"><h2>Particle measurements</h2><span id="rowCount" class="badge">0 objects</span></div><div class="table-scroll"><table><thead><tr><th>ID</th><th>Area (px²)</th><th>Center X</th><th>Center Y</th></tr></thead><tbody id="results"></tbody></table></div></section></div></details>
-<footer><span id="status" role="status" aria-live="polite">Connecting to local analysis server…</span><span>+/− threshold · ←/→ photos · S save</span></footer>
-</main><script src="/app.js"></script></body></html>
+  <a class="skip-link" href="#inspection">Skip to inspection</a>
+  <aside class="sidebar" aria-label="Workspace library">
+    <div class="brand"><span class="mark" aria-hidden="true">g.</span><div>grain<span class="sub">PHOTO ANALYSIS LAB</span></div></div>
+    <div class="library-heading"><h2>Photo library</h2><span id="photoCount" class="badge">0</span></div>
+    <p class="muted small">Import a photograph to begin. Originals remain unchanged.</p>
+    <button id="importPhotos" class="import-button">+ Import photographs</button>
+    <input id="photoUpload" type="file" accept="image/png,image/jpeg" multiple hidden>
+    <p id="uploadStatus" class="small muted" role="status" aria-live="polite">JPEG or PNG · multiple files supported</p>
+    <nav id="photos" aria-label="Photo library"></nav>
+    <section id="cameraControls" aria-label="Diagnostic camera capture" hidden>
+      <h2>Diagnostic camera</h2>
+      <label for="cameraMethod">Capture method</label><select id="cameraMethod"><option value="browser">Browser camera</option><option value="sdk">ToupCam SDK · USB</option></select>
+      <label for="cameraDevice">Camera source</label><select id="cameraDevice"><option value="">Auto · ToupCam / UCMOS only</option></select>
+      <button id="cameraRefresh">Detect cameras</button><p id="cameraDevicesInfo" class="muted small" role="status">No camera discovery requested.</p>
+      <button id="cameraStart">Start live camera</button><button id="cameraStop" disabled>Stop camera</button>
+      <p id="cameraInfo" class="muted small">Diagnostic capture only. Detection never opens a camera; press Start explicitly. Count is per frame.</p>
+      <video id="cameraVideo" autoplay muted playsinline hidden></video>
+    </section>
+    <div class="sidebar-note"><span class="dot" aria-hidden="true"></span> LOCAL WORKSPACE<p>Processed on this server.<br>No external analysis service.</p></div>
+  </aside>
+
+  <main id="inspection">
+    <header class="app-header">
+      <div><div class="eyebrow">IMAGE-BASED PARTICLE ANALYSIS</div><h1>Photo inspection</h1></div>
+      <ol class="workflow" aria-label="Analysis workflow"><li><span>1</span> Import</li><li class="current" aria-current="step"><span>2</span> Inspect</li><li><span>3</span> Export</li></ol>
+      <div class="header-actions"><button id="helpOpen" aria-haspopup="dialog">Guide</button><button id="save" class="primary" disabled>Save analysis <span aria-hidden="true">↓</span></button><a id="downloadExport" class="button" aria-disabled="true" hidden download>Download export</a></div>
+    </header>
+
+    <div class="photo-bar">
+      <div class="photo-identity"><span class="eyebrow">CURRENT PHOTO</span><strong id="filename">Loading photographs…</strong><span id="saveState" class="badge">Not saved</span></div>
+      <div class="photo-navigation"><button id="previous" aria-label="Previous photo">←</button><span id="position" aria-live="polite">—</span><button id="next" aria-label="Next photo">→</button></div>
+    </div>
+
+    <section class="count-summary" aria-label="Analysis summary">
+      <div class="stat accepted-stat"><span>Accepted objects</span><strong id="count">—</strong></div>
+      <div class="stat"><span>Review regions</span><strong id="reviewCount">0</strong></div>
+      <div class="stat"><span>Mean area · <span id="meanUnit">px²</span></span><strong id="mean">—</strong></div>
+      <p class="exclusions"><span id="border">—</span> boundary objects excluded<br><span id="background">—</span> irregular / sparse regions excluded</p>
+    </section>
+    <p id="reviewWarning" class="review-note">Detections are candidates, not verified grains. Inspect outlines and review regions before accepting a count.</p>
+
+    <div class="workspace">
+      <section class="panel viewer" aria-labelledby="viewerTitle">
+        <div class="panel-heading"><div><h2 id="viewerTitle">Sample inspection</h2><span class="muted small">Drag across the photo to define a region of interest.</span></div><div class="tabs" role="group" aria-label="Image view"><button class="active" data-view="overlay">Detections</button><button data-view="original">Original</button><button data-view="mask_numbered">Mask</button></div></div>
+        <div class="image-stage"><canvas id="viewer" tabindex="0" aria-label="Photo inspection canvas. Drag to select a region of interest; Reset ROI restores the full image."></canvas><span id="imageHint">Loading image…</span></div>
+        <div class="viewer-footer"><span id="roiLabel">ROI: full image</span><button id="reset">Reset ROI</button></div>
+        <p id="overlayLegend" class="overlay-legend small" hidden>Green: accepted · Yellow: uncertain · Red: rejected. Review regions are not counted.</p>
+      </section>
+
+      <section class="panel controls" aria-labelledby="controlsTitle">
+        <div class="panel-heading"><h2 id="controlsTitle">Detection settings</h2><span class="eyebrow">INSPECT &amp; REFINE</span></div>
+        <div class="control-body">
+          <button id="autoBest" class="wide auto-primary">Auto choose mode &amp; threshold</button>
+          <p id="autoBestStatus" class="muted small" role="status">Auto chooses a starting point for each new photo.</p>
+          <label for="detectionMode">Detection mode</label>
+          <select id="detectionMode" aria-describedby="detectionHelp"><option value="classic">Standard</option><option value="robust" selected>Robust</option></select>
+          <p id="detectionHelp" class="muted small">Robust corrects uneven lighting and attempts to separate touching objects. Its contrast threshold differs from Standard.</p>
+          <label for="threshold">Threshold <input id="thresholdNumber" aria-label="Threshold value" type="number" min="0" max="255" value="127"></label>
+          <input id="threshold" type="range" min="0" max="255" value="127" aria-describedby="thresholdHelp">
+          <div class="range-labels"><span>0 · Dark</span><span>255 · Light</span></div>
+          <p id="thresholdHelp" class="muted small">Aim for one outline per object. Manual edits take priority over auto selection.</p>
+          <button id="auto" class="wide">Auto threshold · current mode</button>
+          <details id="advanced"><summary>Advanced settings</summary><div class="advanced-fields">
+            <label for="minimum">Minimum area (px²)</label><input id="minimum" type="number" min="0" step="10" value="374">
+            <label for="blur">Noise smoothing</label><select id="blur"><option value="0">None</option><option value="3">Gaussian · 3 × 3</option><option value="5" selected>Gaussian · 5 × 5</option><option value="7">Gaussian · 7 × 7</option></select>
+            <label class="checkbox"><input type="checkbox" id="invert">Dark objects on a bright background</label>
+          </div></details>
+          <details id="calibration"><summary>Physical scale <span class="badge">Optional</span></summary><div class="advanced-fields">
+            <p class="muted small">Supply a measured scale from the same imaging setup. This does not calibrate the camera automatically.</p>
+            <label for="scaleMmPerPx">Millimetres per pixel</label><input id="scaleMmPerPx" type="number" step="any" min="0.000000000001" placeholder="e.g. 0.01" inputmode="decimal">
+            <label for="scaleReference">Scale reference / method</label><input id="scaleReference" type="text" maxlength="200" placeholder="e.g. stage micrometer, same magnification">
+            <div class="button-row"><button id="applyScale">Apply scale</button><button id="clearScale">Clear</button></div>
+            <p id="calibrationStatus" class="small muted" role="status">Uncalibrated · user scale unverified</p>
+          </div></details>
+        </div>
+      </section>
+    </div>
+
+    <details id="reviewDetails" class="measurement-details"><summary>Review regions <span class="summary-meta"><span id="uncertainCount">0</span> uncertain · <span id="rejectedCount">0</span> rejected</span></summary>
+      <div class="details-body"><p class="muted small">Excluded from the accepted count. Bounding boxes use X, Y, width, height in original-image pixels. This list does not change the ROI.</p><div class="table-scroll"><table><thead><tr><th scope="col">Region</th><th scope="col">Disposition / reason</th><th scope="col">Bounding box (px)</th></tr></thead><tbody id="reviewRegions"></tbody></table></div><p id="reviewLimit" class="muted small"></p><p id="reviewEmpty" class="muted small">No review regions.</p></div>
+    </details>
+    <details id="measurements" class="measurement-details"><summary>Measurements &amp; histogram <span class="summary-meta" id="measurementSummary">Image-space measurements · uncalibrated</span></summary>
+      <div class="details-body"><div class="analysis-grid"><section class="panel"><div class="panel-heading"><h2>Area distribution</h2><span class="muted small">Original-image pixels</span></div><svg id="histogram" viewBox="0 0 600 230" role="img" aria-label="Histogram of accepted object contour areas in square pixels"></svg><p class="chart-label">Contour area (px²) → · Vertical axis: object count</p></section><section class="panel"><div class="panel-heading"><h2>Object measurements</h2><span id="rowCount" class="badge">0 objects</span></div><div class="table-scroll"><table><thead><tr><th scope="col">ID</th><th scope="col" id="measurementUnit">Area (px²)</th><th scope="col">Center X (px)</th><th scope="col">Center Y (px)</th></tr></thead><tbody id="results"></tbody></table></div></section></div></div>
+    </details>
+    <footer><span id="status" role="status" aria-live="polite">Connecting to analysis server…</span><span class="keyboard-hint"><kbd>+/−</kbd> threshold <kbd>←/→</kbd> photos <kbd>S</kbd> save</span></footer>
+  </main>
+
+  <dialog id="helpDialog" aria-labelledby="helpTitle">
+    <div class="dialog-heading"><div><div class="eyebrow">WORKSPACE GUIDE</div><h2 id="helpTitle">From photograph to measurement</h2></div><button id="helpClose" aria-label="Close guide">Close</button></div>
+    <ol class="guide-steps"><li><strong>Import.</strong> Use a JPEG or PNG photograph with a stable scale, good contrast and separated objects. Files are processed by this server, not an external analysis service.</li><li><strong>Inspect.</strong> Auto selection proposes a mode and threshold. Compare Detections, Original and Mask; adjust threshold or minimum area. Drag on the image to restrict analysis to an ROI, or use Reset ROI for the full frame.</li><li><strong>Export.</strong> Save after inspecting your result. Settings, accepted measurements and review regions describe that analysis, not ground-truth grain counts.</li></ol>
+    <h3>Method &amp; limitations</h3><p>Threshold-based segmentation measures connected contours. Robust mode normalizes lighting and attempts to split touching objects. Overlap, glare, blur and background texture can merge objects or create false detections. Boundary objects and flagged regions are excluded.</p>
+    <p>Areas are in px² by default. A user-supplied mm/px scale converts area by the square of that scale; it remains unverified and is valid only for the matching imaging setup. Histogram bins remain in image pixels.</p>
+    <h3>Keyboard</h3><p><kbd>←</kbd> / <kbd>→</kbd> previous / next photo · <kbd>+</kbd> / <kbd>−</kbd> threshold · <kbd>S</kbd> save. Shortcuts do not apply while typing in a field. <kbd>Esc</kbd> closes this guide.</p>
+  </dialog>
+  <script src="/app.js"></script>
+</body>
+</html>
