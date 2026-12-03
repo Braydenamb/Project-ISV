@@ -18,7 +18,11 @@ complete academic submission. The official requirements remain in [RULES.md](RUL
 4. Allow Auto to initialize. Then inspect Standard mode at threshold 127,
    minimum area 30 px² and smoothing 5 for the deterministic fixture check.
    The expected twelve contours test software behavior, not real-sample accuracy.
-5. Compare Detections, Original and Mask. Drag an ROI that encloses fewer
+5. Compare Results and Original. Advanced exposes Accepted mask, Raw binary and
+   Review for technical inspection. The raw threshold
+   view is before filtering; the accepted mask is after filtering. Review shows
+   unresolved groups in yellow and rejections in red. A missing mask region is
+   not proof of empty background. Drag an ROI that encloses fewer
    objects; inspect excluded boundary regions. Reset ROI to the entire image.
 6. Use `+` / `-` while not typing in a field to change the threshold. Inspect
    how the mask and histogram change. Restore the intended threshold.
@@ -41,6 +45,11 @@ complete academic submission. The official requirements remain in [RULES.md](RUL
   support, noise and stability. Its confidence is not an accuracy percentage.
 - Green means accepted candidate; yellow means unresolved; red means rejected.
   Do not add the review count to the accepted count.
+- Both modes expose unresolved clusters. Standard withholds them without
+  forced splitting; Robust attempts evidence-constrained separation. Groups
+  without defensible boundaries stay out of the count and size histogram.
+- Auto records unresolved/unexplained foreground fractions and penalizes
+  unexplained loss. This does not turn ambiguous groups into ground truth.
 - Contour area is projected area in **px²**. Interior holes are not subtracted.
   Boundary-touching and undersized objects are excluded. Review/export metadata
   explains rejected regions. Conservative splitting can affect contour area.

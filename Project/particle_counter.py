@@ -10,7 +10,7 @@ import numpy as np
 
 
 def analyze(image, threshold=127, min_area=30, roi=None, invert=False, blur=0, mode="classic"):
-    """Classic is unchanged; robust is opt-in and reports unconfirmed regions."""
+    """Classic preserves isolated shapes; both modes report unconfirmed groups."""
     if mode not in ("classic", "robust"):
         raise ValueError("Mode must be classic or robust")
     return _analyze_classic(image, threshold, min_area, roi, invert, blur, _robust=mode == "robust")
@@ -51,7 +51,7 @@ def _shape(contour):
             sides[1] / sides[0] if sides[0] else float("inf"))
 
 
-def _split_touching(contour, min_area, reference):
+def _split_touching(contour, min_area, reference, body_width=None):
     """Constrained distance watershed, called ONLY for suspected groups.
 
     Connected high-distance cores, not local maxima, supply markers. A long
@@ -66,12 +66,19 @@ def _split_touching(contour, min_area, reference):
     # A shallow but genuine neck may connect the 65% cores. Escalate only
     # until distinct connected cores appear; never seed local peak rows.
     for level in (0.65, 0.75, 0.85):
-        cores = (distance > distance.max() * level).astype(np.uint8)
+        core_height = max(distance.max() * level, 0.28 * body_width if body_width else 0)
+        cores = (distance > core_height).astype(np.uint8)
         count, labels = cv2.connectedComponents(cores)
         if count > 2:
             break
-    if not 2 <= count-1 <= 8:
+    limit = 16 if reference and cv2.contourArea(contour) > 8 * reference else 8
+    if not 2 <= count-1 <= limit:
         return []
+    if body_width:
+        centers = [np.mean(np.argwhere(labels == k), axis=0) for k in range(1, count)]
+        if any(np.linalg.norm(a-b) < 0.65 * body_width
+               for i, a in enumerate(centers) for b in centers[i+1:]):
+            return []
     markers = np.zeros(region.shape, np.int32)
     markers[region == 0] = 1
     markers[labels > 0] = labels[labels > 0] + 1
@@ -88,6 +95,9 @@ def _split_touching(contour, min_area, reference):
         piece = outlines[0] + offset
         area = cv2.contourArea(piece)
         solidity, compactness, aspect = _shape(piece)
+        piece_width = min(cv2.minAreaRect(piece)[1])
+        if body_width and not 0.45 * body_width <= piece_width <= 1.8 * body_width:
+            return []
         if (area < min_area or solidity < 0.88 or compactness < 0.12
                 or not 1.3 <= aspect <= 8
                 or (reference and not 0.45 * reference <= area <= 1.6 * reference)):
@@ -99,29 +109,46 @@ def _split_touching(contour, min_area, reference):
     return pieces
 
 
-def _robust_contours(contours, min_area, binary):
-    references = [cv2.contourArea(c) for c in contours
-                  if cv2.contourArea(c) >= min_area and _shape(c)[0] >= 0.92
-                  and 1.5 <= _shape(c)[2] <= 8]
-    reference = float(np.median(references)) if len(references) >= 3 else None
+def _robust_contours(contours, min_area, binary, split=True):
+    # Only solid, elongated, nontruncated bodies can calibrate the scale.
+    h, w = binary.shape
+    references = []
+    for c in contours:
+        bx, by, bw, bh = cv2.boundingRect(c)
+        solidity, compactness, aspect = _shape(c)
+        if (cv2.contourArea(c) >= min_area and solidity >= 0.92
+                and compactness >= 0.12 and 1.5 <= aspect <= 8
+                and bx > 0 and by > 0 and bx+bw < w and by+bh < h):
+            references.append((cv2.contourArea(c), min(cv2.minAreaRect(c)[1])))
+    reference = float(np.median([a for a, _ in references])) if len(references) >= 3 else None
+    body_width = float(np.median([b for _, b in references])) if reference else None
     prepared, reviews = [], []
     for contour in contours:
         area = cv2.contourArea(contour)
         solidity, compactness, _ = _shape(contour)
         bx, by, bw, bh = cv2.boundingRect(contour)
-        h, w = binary.shape
         if area < min_area or area <= 0 or bx == 0 or by == 0 or bx+bw == w or by+bh == h:
             prepared.append(contour)  # Main loop retains exclusion semantics.
             continue
-        region = np.zeros((bh, bw), np.uint8)
-        cv2.drawContours(region, [contour - [bx, by]], -1, 255, cv2.FILLED)
-        fraction = cv2.countNonZero(cv2.bitwise_and(binary[by:by+bh, bx:bx+bw], region)) / cv2.countNonZero(region)
-        if solidity < 0.55 or compactness < 0.08 or fraction < 0.35:
+        region = np.zeros((bh+4, bw+4), np.uint8)
+        cv2.drawContours(region, [contour - [bx-2, by-2]], -1, 255, cv2.FILLED)
+        support = region.copy()
+        support[2:bh+2, 2:bw+2] &= binary[by:by+bh, bx:bx+bw]
+        fraction = cv2.countNonZero(support) / cv2.countNonZero(region)
+        distance = cv2.distanceTransform(support, cv2.DIST_L2, 5)
+        # Thin floor texture can enclose a large area, but has no grain-width
+        # interior. Dense piles may have poor global solidity/compactness.
+        body_supported = (body_width is not None and reference is not None and fraction >= 0.65
+                          and np.count_nonzero(distance >= 0.25 * body_width)
+                          >= max(min_area, 0.12 * reference))
+        bad_shape = solidity < 0.55 or compactness < 0.08
+        if fraction < 0.35 or (bad_shape and not body_supported):
             reviews.append((contour, "rejected_background: sparse or branching texture"))
             continue
-        suspected = solidity < 0.92 or (reference and area > 1.55 * reference)
-        pieces = _split_touching(contour, min_area, reference) if suspected and area >= min_area else []
-        if suspected and area >= min_area and not pieces:
+        suspected = (solidity < 0.92 or (reference and area > 1.55 * reference)) if split else (
+            body_supported and reference is not None and (bad_shape or area > 3 * reference))
+        pieces = _split_touching(contour, min_area, reference, body_width) if suspected and split else []
+        if suspected and not pieces:
             reviews.append((contour, "uncertain_touching_group: insufficient split evidence"))
         else:
             prepared.extend(pieces or [contour])
@@ -147,11 +174,11 @@ def _analyze_classic(image, threshold=127, min_area=30, roi=None, invert=False, 
     mode = cv2.THRESH_BINARY_INV if invert and not _robust else cv2.THRESH_BINARY
     _, binary = cv2.threshold(gray, threshold, 255, mode)
     contours, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    reviews = []
-    if _robust:
-        contours, reviews = _robust_contours(contours, min_area, binary)
+    contours, reviews = _robust_contours(contours, min_area, binary, split=_robust)
     contours = sorted(contours, key=lambda c: (cv2.boundingRect(c)[1], cv2.boundingRect(c)[0]))
     overlay = image.copy()
+    review_overlay = image.copy()
+    result_overlay = image.copy()
     mask = np.zeros((height, width), np.uint8)
     accepted = np.zeros((h, w), np.uint8)
     particles = []
@@ -160,14 +187,12 @@ def _analyze_classic(image, threshold=127, min_area=30, roi=None, invert=False, 
     for contour in contours:
         area = cv2.contourArea(contour)
         if area < min_area or area <= 0:
-            if _robust:
-                reviews.append((contour, "rejected_min_area: below minimum contour area"))
+            reviews.append((contour, "rejected_min_area: below minimum contour area"))
             continue
         bx, by, bw, bh = cv2.boundingRect(contour)
         if bx == 0 or by == 0 or bx + bw == w or by + bh == h:
             border_count += 1
-            if _robust:
-                reviews.append((contour, "rejected_border: truncated by ROI"))
+            reviews.append((contour, "rejected_border: truncated by ROI"))
             continue
         # Rice candidates should not be branching texture or sparse bright rings.
         # These conservative shape checks are not a semantic rice classifier.
@@ -177,12 +202,14 @@ def _analyze_classic(image, threshold=127, min_area=30, roi=None, invert=False, 
         compactness = 4 * np.pi * area / perimeter ** 2 if perimeter else 0
         if solidity < 0.55 or compactness < 0.08:
             background_count += 1
+            reviews.append((contour, "rejected_background: sparse or branching texture"))
             continue
         region = np.zeros((bh, bw), np.uint8)
         cv2.drawContours(region, [contour - [bx, by]], -1, 255, cv2.FILLED)
         foreground = cv2.countNonZero(cv2.bitwise_and(binary[by:by+bh, bx:bx+bw], region))
         if foreground / cv2.countNonZero(region) < 0.35:
             background_count += 1
+            reviews.append((contour, "rejected_background: sparse or branching texture"))
             continue
         moments = cv2.moments(contour)
         cx = x + moments["m10"] / moments["m00"]
@@ -192,6 +219,7 @@ def _analyze_classic(image, threshold=127, min_area=30, roi=None, invert=False, 
         cv2.drawContours(accepted, [contour], -1, 255, cv2.FILLED)
         shifted = contour + np.array([[[x, y]]], dtype=contour.dtype)
         cv2.drawContours(overlay, [shifted], -1, (0, 255, 0), 1)
+        cv2.drawContours(result_overlay, [shifted], -1, (0, 255, 0), 2)
         cv2.putText(overlay, str(identifier), (round(cx), round(cy)),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 1, cv2.LINE_AA)
     mask[y:y+h, x:x+w] = accepted
@@ -202,12 +230,39 @@ def _analyze_classic(image, threshold=127, min_area=30, roi=None, invert=False, 
                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 1, cv2.LINE_AA)
     cv2.rectangle(overlay, (x, y), (x+w-1, y+h-1), (255, 160, 0), 1)
     review_regions = []
+    uncertain_mask = np.zeros((h, w), np.uint8)
+    rejected_mask = np.zeros((h, w), np.uint8)
     for contour, reason in sorted(reviews, key=lambda item: (cv2.boundingRect(item[0])[1], cv2.boundingRect(item[0])[0])):
         bx, by, bw, bh = cv2.boundingRect(contour)
         review_regions.append({"x": x+bx, "y": y+by, "width": bw, "height": bh, "reason": reason})
         color = (0, 0, 255) if reason.startswith("rejected") else (0, 255, 255)
-        cv2.drawContours(overlay, [contour + np.array([[[x, y]]], dtype=contour.dtype)], -1, color, 2)
-    result = {"particles": particles, "overlay": overlay, "mask": mask, "mask_numbered": mask_numbered,
+        shifted = contour + np.array([[[x, y]]], dtype=contour.dtype)
+        cv2.drawContours(overlay, [shifted], -1, color, 2)
+        cv2.drawContours(review_overlay, [shifted], -1, color, 2)
+        if reason.startswith("uncertain"):
+            cv2.drawContours(result_overlay, [shifted], -1, color, 2)
+        cv2.drawContours(rejected_mask if reason.startswith("rejected") else uncertain_mask,
+                         [contour], -1, 255, cv2.FILLED)
+    # Account for actual thresholded support, not filled contour area or boxes.
+    # Priority makes the categories disjoint even for nested silhouettes.
+    raw = binary > 0
+    accepted_support = raw & (accepted > 0)
+    uncertain_support = raw & (uncertain_mask > 0) & ~accepted_support
+    rejected_support = raw & (rejected_mask > 0) & ~accepted_support & ~uncertain_support
+    unexplained = raw & ~accepted_support & ~uncertain_support & ~rejected_support
+    diagnostics = {
+        "raw_foreground_px": int(np.count_nonzero(raw)),
+        "accepted_foreground_px": int(np.count_nonzero(accepted_support)),
+        "uncertain_foreground_px": int(np.count_nonzero(uncertain_support)),
+        "rejected_foreground_px": int(np.count_nonzero(rejected_support)),
+        "unexplained_foreground_px": int(np.count_nonzero(unexplained)),
+        "plausible_unresolved_foreground_px": int(np.count_nonzero(uncertain_support)),
+    }
+    uncertain_count = sum(reason.startswith("uncertain") for _, reason in reviews)
+    result = {"result_overlay": result_overlay, "review_overlay": review_overlay, "foreground_diagnostics": diagnostics,
+            "review_regions": review_regions, "review_count": len(review_regions),
+            "uncertain_count": uncertain_count, "rejected_count": len(reviews)-uncertain_count,
+            "particles": particles, "overlay": overlay, "mask": mask, "mask_numbered": mask_numbered,
             "binary": binary, "border_excluded": border_count,
             "background_excluded": background_count,
             "background_filter": {"min_solidity": 0.55, "min_compactness": 0.08, "min_foreground_fraction": 0.35},
@@ -326,14 +381,15 @@ def save_result(result, source, directory):
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     for name in ("overlay", "mask", "mask_numbered", "binary"):
-        if not cv2.imwrite(str(directory / f"{name}.png"), result[name]):
+        display = result.get("result_overlay", result["overlay"]) if name == "overlay" else result[name]
+        if not cv2.imwrite(str(directory / f"{name}.png"), display):
             raise OSError(f"Could not save {name}")
     with (directory / "particles.csv").open("w", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=["id", "area_px2", "cx_px", "cy_px"]
                                 + (["area_mm2"] if "calibration" in result else []))
         writer.writeheader()
         writer.writerows(result["particles"])
-    metadata = {k: v for k, v in result.items() if k not in ("overlay", "mask", "mask_numbered", "binary")}
+    metadata = {k: v for k, v in result.items() if k not in ("overlay", "result_overlay", "review_overlay", "mask", "mask_numbered", "binary")}
     metadata.update(source=str(Path(source).resolve()), unit="px2", calibrated=False,
                     area_definition="external contour area; holes not subtracted")
     (directory / "summary.json").write_text(json.dumps(metadata, indent=2))
@@ -347,7 +403,7 @@ def save_result(result, source, directory):
     axis.set(xlabel="Contour area (px²)", ylabel="Particle count", title="Size distribution — uncalibrated")
     figure.tight_layout()
     figure.savefig(directory / "histogram.png")
-    save_dashboard(result, source, directory / "dashboard.png")
+    save_dashboard({**result, "overlay": result.get("result_overlay", result["overlay"])}, source, directory / "dashboard.png")
 
 
 def interactive(image, source, args):

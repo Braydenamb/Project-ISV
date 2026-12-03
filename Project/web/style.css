@@ -98,9 +98,9 @@ main { min-width: 0; padding: 24px 28px 18px; }
 .workspace { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
 .panel { min-width: 0; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: var(--surface); }
 .panel-heading { padding: 14px 16px; min-height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.viewer .panel-heading { min-height: 70px; }
+.viewer .panel-heading { min-height: 70px; flex-wrap: wrap; }
 .panel-heading .small { display: block; margin-top: 3px; font-size: 11px; }
-.tabs { display: flex; flex-shrink: 0; padding: 3px; gap: 2px; border-radius: 5px; background: #f0f2ed; }
+.tabs { display: flex; flex-wrap: wrap; max-width: 100%; min-width: 0; flex-shrink: 1; padding: 3px; gap: 2px; border-radius: 5px; background: #f0f2ed; }
 .tabs button { border: 1px solid transparent; background: transparent; min-height: 29px; padding: 5px 8px; font-size: 10px; border-radius: 3px; font-weight: 500; }
 .tabs button.active { background: #fff; color: var(--accent); border-color: #d7e2d8; font-weight: 650; }
 .image-stage { height: clamp(360px, calc(100dvh - 480px), 760px); padding: 32px 18px 18px; position: relative; display: flex; align-items: center; justify-content: center; background: #202824; }
@@ -109,7 +109,7 @@ canvas { display: block; max-width: 100%; max-height: 100%; width: auto; height:
 .viewer-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 14px; min-height: 45px; border-top: 1px solid var(--line); font-size: 11px; color: var(--muted); }
 #roiLabel { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .viewer-footer button { min-height: 30px; padding: 5px 8px; font-size: 11px; flex-shrink: 0; border-color: transparent; }
-.overlay-legend { padding: 9px 14px; margin: 0; border-top: 1px solid var(--line); color: #58635b; font-size: 10px; }
+.overlay-legend { overflow-wrap: anywhere; padding: 9px 14px; margin: 0; border-top: 1px solid var(--line); color: #58635b; font-size: 10px; }
 .controls > .panel-heading { border-bottom: 1px solid var(--line); }
 .controls .eyebrow { font-size: 8px; letter-spacing: .7px; }
 .control-body { padding: 16px; }
@@ -219,7 +219,7 @@ dialog p { color: #546259; }
   .review-note { font-size: 11px; }
   .viewer .panel-heading { flex-direction: column; align-items: stretch; padding: 14px 12px; gap: 12px; }
   .tabs { align-self: stretch; }
-  .tabs button { flex: 1; font-size: 11px; }
+  .tabs button { flex: 1 1 85px; font-size: 11px; }
   .image-stage { height: 390px; padding: 34px 10px 14px; }
   #imageHint { font-size: 9px; left: 8px; max-width: calc(100% - 16px); }
   .viewer-footer { padding: 6px 10px; font-size: 10px; }
@@ -237,4 +237,29 @@ dialog p { color: #546259; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}
+
+/* Result-first disclosure: one global switch governs every diagnostic surface. */
+body:not(.technical-mode) .technical-only { display: none !important; }
+.result-status { margin: 14px 0 18px; }
+.result-status h2 { font-size: 18px; color: var(--accent); }
+.result-status.partial h2 { color: #805b10; }
+#reviewWarning { margin: 6px 0 0; font-size: 13px; line-height: 1.6; max-width: 760px; }
+.count-summary { flex-wrap: wrap; gap: 24px 36px; align-items: flex-start; }
+.stat { flex-direction: column; align-items: flex-start; gap: 6px; white-space: normal; }
+.stat > span { font-size: 12px; }
+.size-stat { margin-left: auto; }
+#sizeSummary { font-size: 16px; }
+#addScale { min-height: 32px; }
+.technical-fields > label { display: flex; align-items: center; justify-content: space-between; margin: 17px 0 7px; font-size: 12px; }
+.technical-fields > p { margin: 8px 0 12px; }
+.technical-summary { font-size: 11px; color: var(--muted); margin: 16px 0; }
+#technicalTools { margin-top: 16px; border-top: 1px solid var(--line); }
+body:not(.technical-mode) canvas { cursor: default; touch-action: auto; }
+@media (max-width: 680px) {
+ .count-summary { grid-template-columns: 1fr 1fr; gap: 20px 12px; }
+ .size-stat { margin-left: 0; grid-column: 1 / -1; }
+ .image-stage { height: 350px; padding: 12px; }
+ .stat { min-width: 0; }
+ #addScale { min-height: 44px; }
 }

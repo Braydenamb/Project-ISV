@@ -8,6 +8,17 @@ download a reproducible result bundle. The dashboard runs locally and does not
 request camera permissions in its normal workflow. No CDN or online service is
 needed after installing the Python dependencies.
 
+The default interface is result-first: **individually counted grains, whether
+overlap makes the result partial, and what to do next**. Normal users do not need
+to choose an algorithm or understand thresholds. Processing controls, rejected
+background totals and diagnostic images are available under Advanced rather
+than competing with the result. The main photo and exported overlay highlight
+counted grains and overlapping groups without painting rejected noise red.
+
+For ordinary use: import a photo, read the result, spread overlapping grains and
+retake when the count is partial, then save/download the result. Physical size
+requires a supplied scale; missing calibration is shown as unavailable, not mm².
+
 This is the **software deliverable**, not a claim that the entire UAS is complete.
 Real-sample ground truth, validated physical calibration, the final PDF, group
 details and the demo video require separate evidence. See
@@ -42,12 +53,21 @@ Default photographs are in `../foto`; default results are in
    Select an existing photo in the library if available.
 2. **Auto choose mode & threshold** initializes each new photo. The displayed
    recommendation is heuristic, not a measured accuracy percentage.
-3. Compare **Detections**, **Original** and **Mask** views. Green regions are
-   accepted candidates, yellow regions need review, red regions were rejected.
+3. Compare **Results** and **Original**. Open Advanced for **Accepted mask**,
+   **Raw binary** and **Review** when investigating an unexpected result.
+   Raw binary shows threshold foreground before object filtering; Accepted mask shows
+   only accepted candidates. Review isolates yellow unresolved groups and red
+   rejected regions. A dark hole in the accepted mask is not necessarily empty
+   background: inspect Raw binary and Review to see what was withheld.
+   Green outlines identify accepted candidates, not manually verified grains.
 4. Drag a rectangular ROI on the image. Adjust threshold, polarity, minimum
    contour area or smoothing when needed. Reset ROI returns to the full image.
 5. Expand measurements/review details and inspect the histogram. Review totals
-   must not be added to the accepted count.
+   must not be added to the accepted count. Unresolved groups are withheld from
+   both candidate count and size distribution; one group may contain several
+   grains. Standard reports these groups without forced separation. Robust
+   attempts conservative separation using isolated-grain evidence and retains
+   groups for review when a defensible split is unavailable.
 6. Optionally supply a pixel-to-mm scale and reference description. This only
    performs `area_mm² = area_px² × scale²`; it does **not** validate calibration.
    Keep the acquisition plane, magnification and resolution fixed. Default areas

@@ -6,6 +6,36 @@ from particle_counter import analyze
 
 
 class RecommendationTests(unittest.TestCase):
+    def test_unexplained_grain_foreground_is_worse_than_visible_unresolved_group(self):
+        from copy import deepcopy
+        from auto_detection import _measure
+        image = np.zeros((180, 500, 3), np.uint8)
+        for x in (60, 135, 210, 285, 360, 435):
+            cv2.ellipse(image, (x, 90), (24, 8), 20, 0, 360, (200,) * 3, -1)
+        hidden = analyze(image, threshold=127, min_area=30)
+        hidden['mask'][:, 250:] = 0
+        hidden['particles'] = [p for p in hidden['particles'] if p['cx_px'] < 250]
+        missing = int(np.count_nonzero(hidden['binary'][:, 250:]))
+        hidden['foreground_diagnostics'] = {'unexplained_foreground_px': missing,
+                                            'uncertain_foreground_px': 0}
+        reviewed = deepcopy(hidden)
+        reviewed['review_regions'] = [{'reason': 'uncertain_touching_group: withheld'}]
+        reviewed['foreground_diagnostics'] = {'unexplained_foreground_px': 0,
+                                              'uncertain_foreground_px': missing}
+        self.assertGreater(_measure(reviewed)['score'], _measure(hidden)['score'])
+
+    def test_real_pile_does_not_discard_nearly_all_supported_body_area(self):
+        from pathlib import Path
+        from auto_detection import recommend_detection
+        path = Path(__file__).resolve().parents[2] / 'foto/WhatsApp Image 2026-11-17 at 19.23.23.jpeg'
+        if not path.exists():
+            self.skipTest('Local photo corpus not present')
+        choice = recommend_detection(cv2.imread(str(path)), min_area=374, blur=5)
+        selected = next(c for c in choice['auto_selection']['candidates']
+                        if c['mode'] == choice['mode'] and c['threshold'] == choice['threshold'])
+        # Retention guard, not a claim about the true number of grains.
+        self.assertGreaterEqual(selected['supported_coverage'], .5)
+
     def test_textured_single_grain_prefers_classic_without_speck_explosion(self):
         from auto_detection import recommend_detection
         rng = np.random.default_rng(4)

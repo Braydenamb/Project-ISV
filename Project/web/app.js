@@ -5,7 +5,7 @@ let photos = [], active = 0, view = "overlay", revision = 0, selectionRevision =
 const states = new Map();
 const cameraEnabled = new URLSearchParams(location.search).get("camera") === "1";
 $("cameraControls").hidden = !cameraEnabled;
-let photoBusy = false, cameraBusy = false;
+let photoBusy = false, cameraBusy = false, previewRevision = 0;
 let cameraStream = null, cameraSession = 0, cameraTimer, cameraStarting = false, cameraSaving = false;
 let sdkActive = false, sdkQueue = Promise.resolve(), discoveryRevision = 0;
 const sourceSelections = {browser:"", sdk:""};
@@ -48,6 +48,7 @@ function syncDownload() {
 function syncControls() {
   const p = current().params;
   syncDownload();
+  resultSummary();
   if($("scaleMmPerPx"))$("scaleMmPerPx").value=p.scale_mm_per_px ?? "";
   if($("scaleReference"))$("scaleReference").value=p.scale_reference ?? "";
   if($("calibrationStatus"))$("calibrationStatus").textContent=p.scale_mm_per_px
@@ -64,13 +65,35 @@ function syncControls() {
   $("save").disabled=!current().result || !!current().pending || !!current().bestPending;
   $("roiLabel").textContent = p.roi ? `ROI: ${p.roi.join(", ")} (original pixels)` : "ROI: full image";
 }
+// Primary status is derived from the active result, never from diagnostic rejection totals.
+function resultSummary() {
+  const state=current(), data=state?.result;
+  const pending=state?.pending || state?.bestPending;
+  const overlaps=(data?.review_regions ?? []).filter(r=>!r.reason?.startsWith("rejected")).length;
+  $("resultTitle").textContent=pending?"Analyzing…":!data?"Choose a photo":overlaps?"Partial count":"Automatic count";
+  $("reviewWarning").textContent=pending?"Updating your result. Please wait before saving.":!data?"Import a photograph to count its grains.":overlaps?"Some grains overlap. Spread them apart and retake the photo.":"Check the highlighted grains before saving.";
+  $("resultTitle").parentElement.classList.toggle("partial",!pending && overlaps>0);
+  $("count").textContent=pending?"—":data?data.particles.length:"—";
+  $("overlapCount").textContent=pending?"—":data?overlaps:"—";
+  const scale=state?.params.scale_mm_per_px;
+  const mean=data?.particles.length?data.particles.reduce((sum,p)=>sum+p.area_px2,0)/data.particles.length:NaN;
+  $("sizeLabel").textContent=scale?"Using supplied scale":"Size unavailable";
+  $("sizeSummary").textContent=scale && !pending && Number.isFinite(mean)?`${(mean*scale*scale).toLocaleString(undefined,{maximumSignificantDigits:4})} mm² mean area`:"—";
+  $("addScale").textContent=scale?"Scale details":"Add a scale";
+}
+$("addScale").onclick=()=>{ $("calibration").open=true; $("scaleMmPerPx").focus(); };
+$("technicalTools").addEventListener("toggle",()=>{
+  const open=$("technicalTools").open;
+  document.body.classList.toggle("technical-mode",open);
+  if(!open && !["overlay","original"].includes(view))document.querySelector('[data-view="overlay"]').click();
+});
 function invalidate() {
   current().bestPending=false;
   current().bestMessage="Manual settings · Auto choose mode & threshold is available.";
   revision++; current().editRevision=(current().editRevision ?? 0)+1; current().saved = false; current().downloadUrl=null; current().pending = true;
   $("save").disabled = true;
   syncControls(); library();
-  status("Adjust threshold, inspect the outlines, then save.");
+  status("Analyzing updated settings…", "busy");
 }
 function changed() {
   invalidate();
@@ -95,12 +118,12 @@ async function analyze() {
   if(active === -1 || photoBusy || current()?.bestPending) return;
   photoBusy = true;
   const token = ++revision, id = active;
-  current().pending=true;syncDownload();
+  current().pending=true;syncDownload();resultSummary();
   $("save").disabled = true; status("Processing original-resolution image…", "busy");
   try {
     const data = await api("/api/analyze",payload());
     if (token !== revision || id !== active) return;
-    current().result = data; current().pending = false; render(data); status("Analysis ready · Inspect the mask before accepting the detected count.");
+    current().result = data; current().pending = false; render(data); status("Result ready. Check the highlighted grains before saving.");
   } catch(error) { if (token === revision) {current().pending=true;$("save").disabled=true;syncDownload();status(error.message,"error");} }
   finally {
     photoBusy = false;
@@ -110,9 +133,16 @@ async function analyze() {
 function imageDraw() {
   const data = current()?.result; if (!data) return;
   canvas.dataset.ready = "false";
-  const id = active, token = revision, image = new Image();
+  const id = active, token = revision, previewToken = ++previewRevision, image = new Image();
+  $("viewExplanation").textContent = view === "binary"
+    ? "Raw binary: threshold foreground before area, shape and boundary filters. Outside the ROI is black."
+    : view === "review_overlay"
+      ? "Review only: yellow unresolved / uncertain regions; red rejected regions. Accepted outlines are hidden. Not all touching grains can be separated."
+      : view === "mask_numbered" ? "Accepted mask: only objects included in the accepted count."
+      : view === "original" ? "Original photograph. Drag to select an ROI in original-image coordinates."
+      : "Detections: green accepted, yellow unresolved / uncertain, red rejected. Candidates are not verified grains.";
   image.onload = () => {
-    if (id !== active || token !== revision) return;
+    if (id !== active || token !== revision || previewToken !== previewRevision) return;
     canvas.width = image.width; canvas.height = image.height; ctx.drawImage(image,0,0);
     canvas.dataset.ready = "true";
     if (view === "original" && current().params.roi) {
@@ -120,9 +150,9 @@ function imageDraw() {
       ctx.strokeStyle="#42e2b1"; ctx.lineWidth=2; ctx.strokeRect(x*sx,y*sy,w*sx,h*sy);
     }
   };
-  const source = view === "original" ? (active === -1 ? data.original : `/api/image?id=${active}`) : data.images?.[view];
+  const source = view === "original" ? (active === -1 ? data.original : `/api/image?id=${active}`) : view === "overlay" ? (data.images?.result_overlay ?? data.images?.overlay) : data.images?.[view];
   if(typeof source!=="string" || !source) {ctx.clearRect(0,0,canvas.width,canvas.height);return;}
-  image.onerror=()=>{if(id===active && token===revision)status("Image preview unavailable. Choose another view or retry analysis.","error");};
+  image.onerror=()=>{if(id===active && token===revision && previewToken===previewRevision)status("Image preview unavailable. Choose another view or retry analysis.","error");};
   image.src=source;
 }
 function histogram(data) {
@@ -156,7 +186,11 @@ function render(data) {
       });
     $("reviewRegions").append(row);
   });
-  $("overlayLegend").hidden=current().params.mode!=="robust";
+  $("overlayLegend").hidden=false;
+  const diagnostics=data.foreground_diagnostics ?? {};
+  $("foregroundDiagnostics").textContent=Object.entries(diagnostics)
+    .filter(([,value])=>typeof value === "number" && Number.isFinite(value))
+    .map(([key,value])=>`${key.replaceAll("_"," ")}: ${value.toLocaleString(undefined,{maximumFractionDigits:4})}`).join(" · ");
   $("background").textContent=data.background_excluded;
   const scaled=!!current().params.scale_mm_per_px && data.particles.every(p=>Number.isFinite(p.area_mm2));
   if($("measurementUnit"))$("measurementUnit").textContent=scaled?"Area (mm² · user scale, unverified)":"Area (px²)";
@@ -254,9 +288,9 @@ async function autoThreshold() {
   finally {if(token===state.autoRevision)state.autoPending=false;}
 }
 $("auto").onclick=autoThreshold;
-document.querySelectorAll("[data-view]").forEach(button=>button.onclick=()=>{view=button.dataset.view;document.querySelectorAll("[data-view]").forEach(b=>b.classList.toggle("active",b===button));imageDraw();});
+document.querySelectorAll("[data-view]").forEach(button=>button.onclick=()=>{view=button.dataset.view;document.querySelectorAll("[data-view]").forEach(b=>{b.classList.toggle("active",b===button);b.setAttribute("aria-pressed",String(b===button));});imageDraw();});
 function coordinate(event) {const r=canvas.getBoundingClientRect(), d=current().result;return [Math.max(0,Math.min(d.width,Math.round((event.clientX-r.left)/r.width*d.width))),Math.max(0,Math.min(d.height,Math.round((event.clientY-r.top)/r.height*d.height)))];}
-canvas.onpointerdown=event=>{if(!current()?.result||canvas.dataset.ready!=="true")return;drag={start:coordinate(event),id:active};canvas.setPointerCapture(event.pointerId);event.preventDefault();};
+canvas.onpointerdown=event=>{if(!document.body.classList.contains("technical-mode")||!current()?.result||canvas.dataset.ready!=="true")return;drag={start:coordinate(event),id:active};canvas.setPointerCapture(event.pointerId);event.preventDefault();};
 canvas.onpointermove=event=>{if(!drag||!current()?.result||drag.id!==active)return;const end=coordinate(event),d=current().result;
   if(!drag.background)drag.background=ctx.getImageData(0,0,canvas.width,canvas.height);
   ctx.putImageData(drag.background,0,0);const sx=canvas.width/d.width,sy=canvas.height/d.height;
@@ -264,7 +298,7 @@ canvas.onpointermove=event=>{if(!drag||!current()?.result||drag.id!==active)retu
 canvas.onpointerup=event=>{if(!drag||!current()?.result||drag.id!==active){drag=null;return;}const end=coordinate(event),start=drag.start;drag=null;const x=Math.min(start[0],end[0]),y=Math.min(start[1],end[1]),w=Math.abs(end[0]-start[0]),h=Math.abs(end[1]-start[1]);if(w>2&&h>2){current().params.roi=[x,y,w,h];changed();}};
 canvas.onpointercancel=()=>{drag=null;};
 document.addEventListener("keydown",event=>{if(!current()||document.querySelector("dialog[open]")||event.target.isContentEditable||/INPUT|SELECT|TEXTAREA/.test(event.target.tagName)||event.ctrlKey||event.metaKey||event.altKey)return;
-  if(["+","=","-"].includes(event.key)){event.preventDefault();current().params.threshold=Math.max(0,Math.min(255,current().params.threshold+(event.key==="-"?-5:5)));changed();}
+  if(document.body.classList.contains("technical-mode") && ["+","=","-"].includes(event.key)){event.preventDefault();current().params.threshold=Math.max(0,Math.min(255,current().params.threshold+(event.key==="-"?-5:5)));changed();}
   else if(event.key==="ArrowRight"){event.preventDefault();$("next").click();}else if(event.key==="ArrowLeft"){event.preventDefault();$("previous").click();}else if(event.key.toLowerCase()==="s"){event.preventDefault();save();}});
 async function refreshCameras() {
   if(!cameraEnabled)return [];
@@ -405,7 +439,7 @@ async function saveCamera() {
   const data=current()?.result;if(!data||cameraSaving||$("save").disabled)return;
   const session=cameraSession;cameraSaving=true;$("save").disabled=true;
   try {const result=await api("/api/camera/save",{...data.params,frame:data.original});
-    if(session===cameraSession&&active===-1){current().saved=true;syncControls();status(`Saved camera snapshot to ${result.output}`);}
+    if(session===cameraSession&&active===-1){current().saved=true;current().downloadUrl=result.download_url ?? null;syncControls();status(`Saved camera snapshot to ${result.output}`);}
   }catch(error){status(error.message,"error");}
   finally{cameraSaving=false;if(active===-1)$("save").disabled=!current()?.result||!!current()?.pending;}
 }
@@ -479,5 +513,5 @@ canvas.tabIndex=0;canvas.setAttribute("aria-keyshortcuts","+ - ArrowLeft ArrowRi
 canvas.setAttribute("aria-label","Photo analysis preview. Drag to select ROI. Plus or minus adjusts threshold; left or right changes photo; S saves. Reset ROI uses the Reset button.");
 api("/api/photos").then(data=>{photos=data.photos;$("photoCount").textContent=photos.length;if(photos.length&&!cameraStream&&!sdkActive&&!cameraStarting)select(photos[0].id);else if(!photos.length){
   states.set(-1,{params:{mode:cameraEnabled?"classic":"robust",threshold:127,min_area:30,blur:5,invert:false,roi:null},saved:false,result:null});active=-1;syncControls();
-  status(cameraEnabled?"No photos found. Start live camera to count grains.":"No photos found. Add photographs to the configured image folder and reload.");$("previous").disabled=$("next").disabled=true;
+  status(cameraEnabled?"No photos found. Start live camera to count grains.":"No photos yet. Import a photograph to begin.");$("previous").disabled=$("next").disabled=true;
 }}).catch(error=>status(error.message,"error"));

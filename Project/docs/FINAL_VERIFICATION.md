@@ -28,6 +28,45 @@ files remain available for future maintenance.
 
 ## Release contents and limits
 
+### User-facing presentation
+
+The default screen now prioritizes individually counted grains, overlapping
+groups, a partial/automatic result status and a next action. The large review
+total, algorithm controls, rejected background and pixel-accounting diagnostics
+are hidden under Advanced. Normal Results and exported overlays show counted
+outlines and unresolved groups without rejected red noise. Physical size remains
+unavailable until a user scale is supplied.
+
+A focused browser smoke exercised disclosure, partial state, calibration,
+save/download, import and mobile width. The running dashboard was also checked
+on the user's photo: 131 individually counted candidates, 17 overlapping groups,
+only Results/Original tabs visible, processing controls/diagnostics hidden, no
+JavaScript errors. This is presentation verification, not a new accuracy study.
+The result-rendering/export check confirms clean preview and overlay PNG agree.
+
+### Cluster visibility follow-up
+
+The missing-center failure was reproduced on the local photograph named
+`WhatsApp Image 2026-11-17 at 19.23.23 (1).jpeg`. Dense clusters had high foreground
+support but failed global shape gates. These are now reported as unresolved
+before texture rejection when isolated-grain width evidence supports that
+interpretation. Robust splitting uses that width evidence; Standard does not
+force a watershed. Both modes partition raw foreground into accepted, uncertain,
+rejected and unexplained support. Unresolved groups stay out of count and histogram.
+
+The integrated Auto selector (`heuristic-shape-stability-v3`) selected Standard
+threshold 78 on this local photo: 128 accepted candidates, 18 unresolved groups,
+and zero unexplained threshold foreground pixels. This is not manual ground truth;
+explicit rejection can still be wrong, and a group is not a grain-count estimate.
+The running browser was checked on that photo and the Review view visually
+showed the previously hidden center in yellow. Raw binary and Review previews
+retain the original-image ROI alignment. The overall review total also includes
+rejected specks/background, not just unresolved groups.
+
+Verification was focused: 20 segmentation/cluster checks and the diagnostic-view
+browser check were run during implementation; the integrated 9-test Auto module
+passed. No full suite was rerun for this follow-up.
+
 `python build_submission.py` builds `outputs/releases/grain-submission.zip` with
 source, tests, documentation, an integrity manifest and a generated twelve-ellipse
 fixture. Private photographs, SDK binaries, virtual environments and existing

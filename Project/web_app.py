@@ -210,9 +210,15 @@ class Handler(BaseHTTPRequestHandler):
                 download_url = archive_export(self.server, destination, image, self.server.photo_names.get(data["id"], source.name))
                 self.send({"output": str(destination), "count": len(result["particles"]), "download_url": download_url})
             elif self.path in ("/api/analyze", "/api/camera/analyze"):
+                # Binary is ROI-local; all previews must share full-image coordinates.
+                binary = np.zeros(image.shape[:2], dtype=np.uint8)
+                x, y, w, h = result["roi"]
+                binary[y:y+h, x:x+w] = result["binary"]
+                previews = {"result_overlay": result["result_overlay"],
+                            "overlay": result["overlay"], "mask_numbered": result["mask_numbered"],
+                            "binary": binary, "review_overlay": result.get("review_overlay", result["overlay"])}
                 images = {}
-                for key in ("overlay", "mask_numbered"):
-                    display = result[key]
+                for key, display in previews.items():
                     scale = min(1, 1400 / max(display.shape[:2]))
                     if scale < 1:
                         display = cv2.resize(display, None, fx=scale, fy=scale)
@@ -225,6 +231,7 @@ class Handler(BaseHTTPRequestHandler):
                            "mode": result.get("mode", params["mode"]),
                            "review_regions": result.get("review_regions", []),
                            "review_count": result.get("review_count", 0),
+                           "foreground_diagnostics": result.get("foreground_diagnostics", {}),
                            "width": image.shape[1], "height": image.shape[0], "roi": result["roi"],
                            "images": images, "histogram": {"counts": list(map(int, counts)), "edges": list(map(float, edges))}})
             else:

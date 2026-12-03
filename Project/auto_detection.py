@@ -24,6 +24,9 @@ def _measure(result):
                     and _shape(c)[1] >= .15 and 1.3 <= _shape(c)[2] <= 8)
     total = sum(areas)
     foreground = cv2.countNonZero(binary)
+    diagnostics = result.get('foreground_diagnostics', {})
+    unresolved_fraction = min(1., diagnostics.get('uncertain_foreground_px', 0) / max(1, foreground))
+    unexplained_fraction = min(1., diagnostics.get('unexplained_foreground_px', 0) / max(1, foreground))
     uncertain = sum(r['reason'].startswith('uncertain') for r in result.get('review_regions', []))
     rejected = max(0, len(outlines) - len(accepted) - uncertain)
     coverage = cv2.countNonZero(cv2.bitwise_and(mask, binary)) / max(1, foreground)
@@ -31,12 +34,14 @@ def _measure(result):
     quality = plausible / max(1, total)
     score = (3 * quality + 2 * coverage + min(1., plausible / 100)
              - .65 * np.log1p(rejected) - .35 * np.log1p(len(accepted))
-             - 2 * uncertain / max(1, len(accepted) + uncertain)
+             - (2 * unresolved_fraction if diagnostics else 2 * uncertain / max(1, len(accepted) + uncertain))
+             - 4 * unexplained_fraction
              - 8 * max(0., fraction - .45)) if plausible else -3. - fraction
     return dict(score=float(score), accepted=len(result['particles']), uncertain=uncertain,
                 rejected=rejected, foreground_fraction=float(fraction),
                 coverage=float(coverage), shape_quality=float(quality),
-                plausible_area=float(plausible))
+                plausible_area=float(plausible), unresolved_fraction=float(unresolved_fraction),
+                unexplained_fraction=float(unexplained_fraction))
 
 
 def recommend_detection(image, min_area=30, blur=5, roi=None, invert=False):
@@ -95,16 +100,20 @@ def recommend_detection(image, min_area=30, blur=5, roi=None, invert=False):
     supported_area = max(1., max(c['plausible_area'] for c in candidates))
     for candidate in candidates:
         candidate['supported_coverage'] = candidate['plausible_area'] / supported_area
-        candidate['score'] = float(candidate['score'] + 3 * candidate['supported_coverage'])
+        # A linear bonus lets a few clean highlights beat whole grain bodies:
+        # omitting 99% of supported area must be a substantial penalty, not
+        # merely the absence of a bonus. This compares body area, not counts.
+        candidate['score'] = float(candidate['score'] + 3 + 3 * np.log(max(.01, candidate['supported_coverage'])))
     best = max(candidates, key=lambda c: c['score'])
     final = analyze(image, min_area=min_area, blur=blur, roi=roi, invert=invert,
                     mode=best['mode'], threshold=best['threshold'])
     full = _measure(final)
-    confidence = 'low' if best['shape_quality'] < .65 or best['score'] < 2 or full['accepted'] == 0 else 'moderate'
+    confidence = 'low' if (best['shape_quality'] < .65 or best['score'] < 2 or full['accepted'] == 0
+                           or full['unresolved_fraction'] > .35 or full['unexplained_fraction'] > .1) else 'moderate'
     reason = ('Plausible, stable foreground with limited rejected texture; manual verification required.'
               if confidence != 'low' else 'Low evidence: blank, noise, or ambiguous foreground; review required.')
     return dict(mode=best['mode'], threshold=best['threshold'], min_area=min_area, blur=blur,
-                auto_selection=dict(method='heuristic-shape-stability-v1', score=float(best['score']),
+                auto_selection=dict(method='heuristic-shape-stability-v3', score=float(best['score']),
                                     reason=reason, confidence=confidence, candidates=candidates,
                                     evaluation_size=[small.shape[1], small.shape[0]],
                                     area_scale=float(area_scale), full_resolution=full))

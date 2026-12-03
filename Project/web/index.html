@@ -33,7 +33,7 @@
     <header class="app-header">
       <div><div class="eyebrow">IMAGE-BASED PARTICLE ANALYSIS</div><h1>Photo inspection</h1></div>
       <ol class="workflow" aria-label="Analysis workflow"><li><span>1</span> Import</li><li class="current" aria-current="step"><span>2</span> Inspect</li><li><span>3</span> Export</li></ol>
-      <div class="header-actions"><button id="helpOpen" aria-haspopup="dialog">Guide</button><button id="save" class="primary" disabled>Save analysis <span aria-hidden="true">↓</span></button><a id="downloadExport" class="button" aria-disabled="true" hidden download>Download export</a></div>
+      <div class="header-actions"><button id="helpOpen" aria-haspopup="dialog">Guide</button><button id="save" class="primary" disabled>Save results <span aria-hidden="true">↓</span></button><a id="downloadExport" class="button" aria-disabled="true" hidden download>Download results</a></div>
     </header>
 
     <div class="photo-bar">
@@ -42,25 +42,27 @@
     </div>
 
     <section class="count-summary" aria-label="Analysis summary">
-      <div class="stat accepted-stat"><span>Accepted objects</span><strong id="count">—</strong></div>
-      <div class="stat"><span>Review regions</span><strong id="reviewCount">0</strong></div>
-      <div class="stat"><span>Mean area · <span id="meanUnit">px²</span></span><strong id="mean">—</strong></div>
-      <p class="exclusions"><span id="border">—</span> boundary objects excluded<br><span id="background">—</span> irregular / sparse regions excluded</p>
+      <div class="stat accepted-stat"><span>Individually counted</span><strong id="count">—</strong></div>
+      <div class="stat"><span>Overlapping groups needing attention</span><strong id="overlapCount">—</strong></div>
+      <div class="stat size-stat"><span id="sizeLabel">Size unavailable</span><strong id="sizeSummary">—</strong><button id="addScale">Add a scale</button></div>
     </section>
-    <p id="reviewWarning" class="review-note">Detections are candidates, not verified grains. Inspect outlines and review regions before accepting a count.</p>
+    <section class="result-status" aria-live="polite"><h2 id="resultTitle">Choose a photo</h2><p id="reviewWarning">Import a photograph to count its grains.</p></section>
 
     <div class="workspace">
       <section class="panel viewer" aria-labelledby="viewerTitle">
-        <div class="panel-heading"><div><h2 id="viewerTitle">Sample inspection</h2><span class="muted small">Drag across the photo to define a region of interest.</span></div><div class="tabs" role="group" aria-label="Image view"><button class="active" data-view="overlay">Detections</button><button data-view="original">Original</button><button data-view="mask_numbered">Mask</button></div></div>
-        <div class="image-stage"><canvas id="viewer" tabindex="0" aria-label="Photo inspection canvas. Drag to select a region of interest; Reset ROI restores the full image."></canvas><span id="imageHint">Loading image…</span></div>
-        <div class="viewer-footer"><span id="roiLabel">ROI: full image</span><button id="reset">Reset ROI</button></div>
-        <p id="overlayLegend" class="overlay-legend small" hidden>Green: accepted · Yellow: uncertain · Red: rejected. Review regions are not counted.</p>
+        <div class="panel-heading"><div><h2 id="viewerTitle">Your photo</h2><span class="muted small">Green outlines show individually counted grains. Yellow highlights need attention.</span></div><div class="tabs" role="group" aria-label="Image view"><button class="active" data-view="overlay" aria-pressed="true">Results</button><button data-view="original" aria-pressed="false">Original</button><button class="technical-only" data-view="mask_numbered" aria-pressed="false">Accepted mask</button><button class="technical-only" data-view="binary" aria-pressed="false">Raw binary</button><button class="technical-only" data-view="review_overlay" aria-pressed="false">Review</button></div></div>
+        <div class="image-stage"><canvas id="viewer" tabindex="0" aria-label="Photo inspection canvas. Drag to select a region of interest; Reset ROI restores the full image."></canvas><span class="technical-only" id="imageHint">Loading image…</span></div>
+        <div class="viewer-footer technical-only"><span id="roiLabel">ROI: full image</span><button id="reset">Reset ROI</button></div>
+        <p id="viewExplanation" class="overlay-legend small technical-only" role="status">Compare threshold foreground with accepted objects and review regions.</p>
+        <p id="overlayLegend" class="overlay-legend small technical-only">Green: accepted · Yellow: unresolved / uncertain · Red: rejected. Review regions are not counted.</p>
+        <p id="foregroundDiagnostics" class="overlay-legend small technical-only"></p>
       </section>
 
       <section class="panel controls" aria-labelledby="controlsTitle">
-        <div class="panel-heading"><h2 id="controlsTitle">Detection settings</h2><span class="eyebrow">INSPECT &amp; REFINE</span></div>
+        <div class="panel-heading"><h2 id="controlsTitle">Next steps</h2></div>
         <div class="control-body">
-          <button id="autoBest" class="wide auto-primary">Auto choose mode &amp; threshold</button>
+          <button id="autoBest" class="wide auto-primary">Analyze again</button>
+          <details id="technicalTools"><summary>Advanced</summary><div class="technical-fields">
           <p id="autoBestStatus" class="muted small" role="status">Auto chooses a starting point for each new photo.</p>
           <label for="detectionMode">Detection mode</label>
           <select id="detectionMode" aria-describedby="detectionHelp"><option value="classic">Standard</option><option value="robust" selected>Robust</option></select>
@@ -70,10 +72,12 @@
           <div class="range-labels"><span>0 · Dark</span><span>255 · Light</span></div>
           <p id="thresholdHelp" class="muted small">Aim for one outline per object. Manual edits take priority over auto selection.</p>
           <button id="auto" class="wide">Auto threshold · current mode</button>
-          <details id="advanced"><summary>Advanced settings</summary><div class="advanced-fields">
+          <details id="advanced"><summary>Fine tuning</summary><div class="advanced-fields">
             <label for="minimum">Minimum area (px²)</label><input id="minimum" type="number" min="0" step="10" value="374">
             <label for="blur">Noise smoothing</label><select id="blur"><option value="0">None</option><option value="3">Gaussian · 3 × 3</option><option value="5" selected>Gaussian · 5 × 5</option><option value="7">Gaussian · 7 × 7</option></select>
             <label class="checkbox"><input type="checkbox" id="invert">Dark objects on a bright background</label>
+          </div></details>
+          <div class="technical-summary"><p>Review regions: <span id="reviewCount">0</span></p><p>Mean area · <span id="meanUnit">px²</span>: <span id="mean">—</span></p><p><span id="border">—</span> boundary objects excluded · <span id="background">—</span> irregular / sparse regions excluded</p></div>
           </div></details>
           <details id="calibration"><summary>Physical scale <span class="badge">Optional</span></summary><div class="advanced-fields">
             <p class="muted small">Supply a measured scale from the same imaging setup. This does not calibrate the camera automatically.</p>
@@ -86,21 +90,23 @@
       </section>
     </div>
 
-    <details id="reviewDetails" class="measurement-details"><summary>Review regions <span class="summary-meta"><span id="uncertainCount">0</span> uncertain · <span id="rejectedCount">0</span> rejected</span></summary>
-      <div class="details-body"><p class="muted small">Excluded from the accepted count. Bounding boxes use X, Y, width, height in original-image pixels. This list does not change the ROI.</p><div class="table-scroll"><table><thead><tr><th scope="col">Region</th><th scope="col">Disposition / reason</th><th scope="col">Bounding box (px)</th></tr></thead><tbody id="reviewRegions"></tbody></table></div><p id="reviewLimit" class="muted small"></p><p id="reviewEmpty" class="muted small">No review regions.</p></div>
+    <details id="reviewDetails" class="measurement-details technical-only"><summary>Review regions <span class="summary-meta"><span id="uncertainCount">0</span> uncertain · <span id="rejectedCount">0</span> rejected</span></summary>
+      <div class="details-body"><p class="muted small">Excluded from the accepted count. Bounding boxes use X, Y, width, height in original-image pixels. This list does not change the ROI.</p><div class="table-scroll"><table><thead><tr><th scope="col">Region</th><th scope="col">Disposition / reason</th><th scope="col">Bounding box (px)</th></tr></thead><tbody id="reviewRegions"></tbody></table></div><p id="reviewLimit" class="muted small"></p><p id="reviewEmpty" class="muted small">No flagged review regions. This does not establish that all grains were detected or separated.</p></div>
     </details>
-    <details id="measurements" class="measurement-details"><summary>Measurements &amp; histogram <span class="summary-meta" id="measurementSummary">Image-space measurements · uncalibrated</span></summary>
+    <details id="measurements" class="measurement-details"><summary>Measurements <span class="summary-meta" id="measurementSummary">Image-space measurements · uncalibrated</span></summary>
       <div class="details-body"><div class="analysis-grid"><section class="panel"><div class="panel-heading"><h2>Area distribution</h2><span class="muted small">Original-image pixels</span></div><svg id="histogram" viewBox="0 0 600 230" role="img" aria-label="Histogram of accepted object contour areas in square pixels"></svg><p class="chart-label">Contour area (px²) → · Vertical axis: object count</p></section><section class="panel"><div class="panel-heading"><h2>Object measurements</h2><span id="rowCount" class="badge">0 objects</span></div><div class="table-scroll"><table><thead><tr><th scope="col">ID</th><th scope="col" id="measurementUnit">Area (px²)</th><th scope="col">Center X (px)</th><th scope="col">Center Y (px)</th></tr></thead><tbody id="results"></tbody></table></div></section></div></div>
     </details>
-    <footer><span id="status" role="status" aria-live="polite">Connecting to analysis server…</span><span class="keyboard-hint"><kbd>+/−</kbd> threshold <kbd>←/→</kbd> photos <kbd>S</kbd> save</span></footer>
+    <footer><span id="status" role="status" aria-live="polite">Connecting to analysis server…</span><span class="keyboard-hint technical-only"><kbd>+/−</kbd> threshold <kbd>←/→</kbd> photos <kbd>S</kbd> save</span></footer>
   </main>
 
   <dialog id="helpDialog" aria-labelledby="helpTitle">
     <div class="dialog-heading"><div><div class="eyebrow">WORKSPACE GUIDE</div><h2 id="helpTitle">From photograph to measurement</h2></div><button id="helpClose" aria-label="Close guide">Close</button></div>
-    <ol class="guide-steps"><li><strong>Import.</strong> Use a JPEG or PNG photograph with a stable scale, good contrast and separated objects. Files are processed by this server, not an external analysis service.</li><li><strong>Inspect.</strong> Auto selection proposes a mode and threshold. Compare Detections, Original and Mask; adjust threshold or minimum area. Drag on the image to restrict analysis to an ROI, or use Reset ROI for the full frame.</li><li><strong>Export.</strong> Save after inspecting your result. Settings, accepted measurements and review regions describe that analysis, not ground-truth grain counts.</li></ol>
+    <ol class="guide-steps"><li><strong>Import a photo.</strong> Spread the grains apart on a plain, contrasting background.</li><li><strong>Check your result.</strong> Green outlines are individually counted grains. Yellow highlights show groups needing attention. Separate overlapping grains and take another photo if needed.</li><li><strong>Save results.</strong> Then download a copy. Add a measured scale only if you need physical sizes.</li></ol>
+    <details><summary>Technical details &amp; limitations</summary>
     <h3>Method &amp; limitations</h3><p>Threshold-based segmentation measures connected contours. Robust mode normalizes lighting and attempts to split touching objects. Overlap, glare, blur and background texture can merge objects or create false detections. Boundary objects and flagged regions are excluded.</p>
     <p>Areas are in px² by default. A user-supplied mm/px scale converts area by the square of that scale; it remains unverified and is valid only for the matching imaging setup. Histogram bins remain in image pixels.</p>
     <h3>Keyboard</h3><p><kbd>←</kbd> / <kbd>→</kbd> previous / next photo · <kbd>+</kbd> / <kbd>−</kbd> threshold · <kbd>S</kbd> save. Shortcuts do not apply while typing in a field. <kbd>Esc</kbd> closes this guide.</p>
+    </details>
   </dialog>
   <script src="/app.js"></script>
 </body>
