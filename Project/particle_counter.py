@@ -182,7 +182,7 @@ def _analyze_classic(image, threshold=127, min_area=30, roi=None, invert=False, 
         source_gray = cv2.cvtColor(image[y:y+h, x:x+w], cv2.COLOR_BGR2GRAY)
         if invert:
             source_gray = 255-source_gray
-        contours, reviews, separation = prepare_instances(contours, binary, source_gray, min_area, _shape)
+        contours, reviews, separation = prepare_instances(contours, binary, source_gray, min_area, _shape, _split_touching)
     else:
         contours, reviews = _robust_contours(contours, min_area, binary, split=_robust)
     contours = sorted(contours, key=lambda c: (cv2.boundingRect(c)[1], cv2.boundingRect(c)[0]))

@@ -2,10 +2,10 @@
 import cv2
 import numpy as np
 
-VERSION = 'image-distance-cores-partial-v1'
+VERSION = 'image-distance-cores-partial-v2'
 
 
-def prepare_instances(contours, binary, gray, min_area, shape):
+def prepare_instances(contours, binary, gray, min_area, shape, split_touching):
     h, w = binary.shape
     refs = []
     for c in contours:
@@ -27,11 +27,31 @@ def prepare_instances(contours, binary, gray, min_area, shape):
         if a < min_area or bx == 0 or by == 0 or bx+bw == w or by+bh == h:
             prepared.append(c)
             continue
-        suspected = reference and (a > 1.55*reference or s < .9)
+        suspected = (a > 1.55*reference or s < .9) if reference else .65 <= s < .97 and compact >= .12
         if not suspected:
             prepared.append(c)
             continue
-        assert reference is not None and width is not None
+        if width is None or reference is None:
+            # A photo containing only a pair has no isolated reference. Use
+            # the existing strict multi-lobe splitter only on solid silhouettes.
+            if max(bw, bh) <= 512 and bw * bh <= 150_000:
+                source = binary[by:by+bh, bx:bx+bw]
+                local = np.array([[[bx, by]]], dtype=np.int32)
+                silhouette = np.zeros_like(source)
+                cv2.drawContours(silhouette, [c-local], -1, 255, -1)
+                if not np.any((silhouette > 0) & (source == 0)):
+                    pieces = split_touching(c, min_area, None)
+                    if pieces:
+                        combined = np.zeros_like(source)
+                        cv2.drawContours(combined, [piece-local for piece in pieces], -1, 255, -1)
+                        if cv2.connectedComponents(combined)[0] == len(pieces) + 1:
+                            boundary_mask[by:by+bh, bx:bx+bw] |= (silhouette > combined).astype(np.uint8)
+                            prepared.extend(pieces)
+                            separated += len(pieces)
+                            groups += 1
+                            continue
+            prepared.append(c)
+            continue
         groups += 1
         origin = np.array([[[bx-2, by-2]]], dtype=np.int32)
         support = np.zeros((bh+4, bw+4), np.uint8)
@@ -86,7 +106,11 @@ def prepare_instances(contours, binary, gray, min_area, shape):
         for i, core in enumerate(best, 2):
             markers[core] = i
         cv2.watershed(cv2.cvtColor(smooth, cv2.COLOR_GRAY2BGR), markers)
-        watershed_gap = cv2.dilate((markers == -1).astype(np.uint8), np.ones((3, 3), np.uint8))
+        # Keep the watershed line, and trim one side only where different
+        # instances still touch diagonally. Do not erode the outer grain edges.
+        grain_labels = np.where((markers >= 2) & (support > 0), markers, 0).astype(np.float32)
+        nearby = cv2.dilate(grain_labels, np.ones((3, 3), np.uint8))
+        watershed_gap = (markers == -1) | ((grain_labels > 0) & (nearby > grain_labels))
         local_boundary = ((watershed_gap > 0) & (support > 0)).astype(np.uint8)
         boundary_mask[by:by+bh, bx:bx+bw] |= local_boundary[2:bh+2, 2:bw+2]
         pieces = []

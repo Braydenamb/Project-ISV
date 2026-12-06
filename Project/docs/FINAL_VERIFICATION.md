@@ -2,6 +2,14 @@
 
 ## Automatic separation and size distribution — 2026-12-06
 
+Follow-up: conservative splitting now works for clear touching pairs even when
+no isolated reference grains are visible. Separation also retains more visible
+grain area by trimming only actual instance boundaries. On the dense photo
+below, at the same threshold, the result changed from 207 to 221 candidates
+(106 separated automatically), with 22 unresolved groups. The mask had 221
+connected components. The updated Python suite passed 76 tests and 13 subtests.
+The dense result remains partial, not a manually verified count.
+
 Photo analysis now attempts separation in both modes without user input. The
 default screen shows count, average area, and size distribution; the individual
 sizes table and download use the same counted instances. Unresolved group
