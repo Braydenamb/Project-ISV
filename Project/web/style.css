@@ -141,7 +141,7 @@ input[type="checkbox"] { accent-color: var(--accent); width: 17px; height: 17px;
 .details-body { padding: 0 0 16px; }
 .details-body > .small { margin: 0 0 12px; }
 .analysis-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-#histogram { display: block; width: 100%; height: 230px; padding: 0 12px; }
+#histogram { display: block; width: 100%; height: auto; padding: 4px 12px 0; }
 .chart-label { margin: 0 12px 14px; font-size: 10px; text-align: center; color: var(--muted); }
 .table-scroll { overflow: auto; max-height: 280px; min-width: 0; }
 table { border-collapse: collapse; width: 100%; font-size: 11px; font-variant-numeric: tabular-nums; }

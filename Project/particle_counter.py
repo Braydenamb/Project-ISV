@@ -9,11 +9,13 @@ import cv2
 import numpy as np
 
 
-def analyze(image, threshold=127, min_area=30, roi=None, invert=False, blur=0, mode="classic"):
+def analyze(image, threshold=127, min_area=30, roi=None, invert=False, blur=0, mode="classic", separate_touching=False):
     """Classic preserves isolated shapes; both modes report unconfirmed groups."""
     if mode not in ("classic", "robust"):
         raise ValueError("Mode must be classic or robust")
-    return _analyze_classic(image, threshold, min_area, roi, invert, blur, _robust=mode == "robust")
+    if type(separate_touching) is not bool:
+        raise ValueError("separate_touching must be a boolean")
+    return _analyze_classic(image, threshold, min_area, roi, invert, blur, _robust=mode == "robust", _separate=separate_touching)
 
 
 def _robust_gray(gray, invert=False):
@@ -155,7 +157,7 @@ def _robust_contours(contours, min_area, binary, split=True):
     return prepared, reviews
 
 
-def _analyze_classic(image, threshold=127, min_area=30, roi=None, invert=False, blur=0, _robust=False):
+def _analyze_classic(image, threshold=127, min_area=30, roi=None, invert=False, blur=0, _robust=False, _separate=False):
     if image is None or image.dtype != np.uint8 or image.ndim != 3 or image.shape[2] != 3:
         raise ValueError("Expected a uint8 BGR image")
     if not 0 <= threshold <= 255 or min_area < 0:
@@ -174,7 +176,15 @@ def _analyze_classic(image, threshold=127, min_area=30, roi=None, invert=False, 
     mode = cv2.THRESH_BINARY_INV if invert and not _robust else cv2.THRESH_BINARY
     _, binary = cv2.threshold(gray, threshold, 255, mode)
     contours, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    contours, reviews = _robust_contours(contours, min_area, binary, split=_robust)
+    separation = {}
+    if _separate:
+        from grain_instances import prepare_instances
+        source_gray = cv2.cvtColor(image[y:y+h, x:x+w], cv2.COLOR_BGR2GRAY)
+        if invert:
+            source_gray = 255-source_gray
+        contours, reviews, separation = prepare_instances(contours, binary, source_gray, min_area, _shape)
+    else:
+        contours, reviews = _robust_contours(contours, min_area, binary, split=_robust)
     contours = sorted(contours, key=lambda c: (cv2.boundingRect(c)[1], cv2.boundingRect(c)[0]))
     overlay = image.copy()
     review_overlay = image.copy()
@@ -211,17 +221,33 @@ def _analyze_classic(image, threshold=127, min_area=30, roi=None, invert=False, 
             background_count += 1
             reviews.append((contour, "rejected_background: sparse or branching texture"))
             continue
+        if _separate:
+            instance_support = cv2.bitwise_and(binary[by:by+bh, bx:bx+bw], region)
+            n, component_labels, component_stats, _ = cv2.connectedComponentsWithStats(instance_support)
+            label = 1 + int(np.argmax(component_stats[1:, cv2.CC_STAT_AREA]))
+            instance_support = (component_labels == label).astype(np.uint8) * 255
+            actual_contours, _ = cv2.findContours(instance_support, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            contour = actual_contours[0] + np.array([[[bx, by]]], dtype=np.int32)
+            area = cv2.contourArea(contour)
+            if area <= 0 or area < min_area:
+                reviews.append((contour, "rejected_min_area: disconnected support"))
+                continue
         moments = cv2.moments(contour)
         cx = x + moments["m10"] / moments["m00"]
         cy = y + moments["m01"] / moments["m00"]
         identifier = len(particles) + 1
         particles.append({"id": identifier, "area_px2": area, "cx_px": cx, "cy_px": cy})
-        cv2.drawContours(accepted, [contour], -1, 255, cv2.FILLED)
+        if _separate:
+            accepted[by:by+bh, bx:bx+bw] |= instance_support
+        else:
+            cv2.drawContours(accepted, [contour], -1, 255, cv2.FILLED)
         shifted = contour + np.array([[[x, y]]], dtype=contour.dtype)
         cv2.drawContours(overlay, [shifted], -1, (0, 255, 0), 1)
         cv2.drawContours(result_overlay, [shifted], -1, (0, 255, 0), 2)
         cv2.putText(overlay, str(identifier), (round(cx), round(cy)),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 1, cv2.LINE_AA)
+    if _separate:
+        accepted = cv2.bitwise_and(accepted, binary)
     mask[y:y+h, x:x+w] = accepted
     mask_numbered = cv2.cvtColor(mask, cv2.COLOR_GRAY2BGR)
     for particle in particles:
@@ -258,6 +284,12 @@ def _analyze_classic(image, threshold=127, min_area=30, roi=None, invert=False, 
         "unexplained_foreground_px": int(np.count_nonzero(unexplained)),
         "plausible_unresolved_foreground_px": int(np.count_nonzero(uncertain_support)),
     }
+    if _separate:
+        boundary = separation.pop("_boundary_mask") > 0
+        boundary_support = unexplained & boundary
+        diagnostics["separation_boundary_foreground_px"] = int(np.count_nonzero(boundary_support))
+        diagnostics["separation_unassigned_foreground_px"] = int(np.count_nonzero(unexplained & ~boundary))
+        diagnostics["unexplained_foreground_px"] = 0
     uncertain_count = sum(reason.startswith("uncertain") for _, reason in reviews)
     result = {"result_overlay": result_overlay, "review_overlay": review_overlay, "foreground_diagnostics": diagnostics,
             "review_regions": review_regions, "review_count": len(review_regions),
@@ -272,6 +304,7 @@ def _analyze_classic(image, threshold=127, min_area=30, roi=None, invert=False, 
         result.update(mode="robust", review_regions=review_regions, review_count=len(review_regions),
                       robust_algorithm_version="bounded-flatfield-connected-cores-v2",
                       threshold_space="normalized foreground contrast 0..255; 255 is empty")
+    result.update(separation)
     return result
 
 

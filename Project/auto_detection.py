@@ -44,7 +44,7 @@ def _measure(result):
                 unexplained_fraction=float(unexplained_fraction))
 
 
-def recommend_detection(image, min_area=30, blur=5, roi=None, invert=False):
+def recommend_detection(image, min_area=30, blur=5, roi=None, invert=False, separate_touching=True):
     """Return classic/robust settings plus auditable heuristic diagnostics.
 
     At most 14 candidate analyses on a <=768px ROI, then one full-resolution
@@ -56,6 +56,8 @@ def recommend_detection(image, min_area=30, blur=5, roi=None, invert=False):
         raise ValueError('Minimum area must be finite and nonnegative')
     if blur not in (0, 3, 5, 7):
         raise ValueError('Blur must be 0, 3, 5, or 7')
+    if type(separate_touching) is not bool:
+        raise ValueError('Automatic separation must be boolean')
     height, width = image.shape[:2]
     x, y, w, h = roi if roi is not None else (0, 0, width, height)
     if x < 0 or y < 0 or w <= 0 or h <= 0 or x+w > width or y+h > height:
@@ -84,7 +86,8 @@ def recommend_detection(image, min_area=30, blur=5, roi=None, invert=False):
                                  for v in (otsu-25, otsu, otsu+25, 160, 200, 235)})
         for threshold in thresholds:
             result = analyze(small, mode=mode, threshold=threshold,
-                             min_area=min_area*area_scale, blur=0, invert=invert)
+                             min_area=min_area*area_scale, blur=0, invert=invert,
+                             separate_touching=separate_touching)
             candidates.append(dict(mode=mode, threshold=threshold, **_measure(result)))
             masks.append(result['mask'] > 0)
     # Neighbor-mask overlap rewards stable bodies rather than maximum counts.
@@ -106,14 +109,15 @@ def recommend_detection(image, min_area=30, blur=5, roi=None, invert=False):
         candidate['score'] = float(candidate['score'] + 3 + 3 * np.log(max(.01, candidate['supported_coverage'])))
     best = max(candidates, key=lambda c: c['score'])
     final = analyze(image, min_area=min_area, blur=blur, roi=roi, invert=invert,
-                    mode=best['mode'], threshold=best['threshold'])
+                    mode=best['mode'], threshold=best['threshold'], separate_touching=separate_touching)
     full = _measure(final)
     confidence = 'low' if (best['shape_quality'] < .65 or best['score'] < 2 or full['accepted'] == 0
                            or full['unresolved_fraction'] > .35 or full['unexplained_fraction'] > .1) else 'moderate'
     reason = ('Plausible, stable foreground with limited rejected texture; manual verification required.'
               if confidence != 'low' else 'Low evidence: blank, noise, or ambiguous foreground; review required.')
     return dict(mode=best['mode'], threshold=best['threshold'], min_area=min_area, blur=blur,
-                auto_selection=dict(method='heuristic-shape-stability-v3', score=float(best['score']),
+                separate_touching=separate_touching,
+                auto_selection=dict(method='heuristic-shape-stability-v4', score=float(best['score']),
                                     reason=reason, confidence=confidence, candidates=candidates,
                                     evaluation_size=[small.shape[1], small.shape[0]],
                                     area_scale=float(area_scale), full_resolution=full))

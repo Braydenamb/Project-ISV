@@ -51,7 +51,11 @@ def parameters(data) -> dict:
         raise ValueError("ROI must contain four integer coordinates")
     if type(data.get("invert", False)) is not bool:
         raise ValueError("Invert must be boolean")
-    return dict(threshold=threshold, min_area=minimum, blur=blur, roi=roi, invert=data.get("invert", False), mode=mode)
+    separate_touching = data.get("separate_touching", True)
+    if type(separate_touching) is not bool:
+        raise ValueError("Automatic separation must be boolean")
+    return dict(threshold=threshold, min_area=minimum, blur=blur, roi=roi,
+                invert=data.get("invert", False), mode=mode, separate_touching=separate_touching)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -187,7 +191,8 @@ class Handler(BaseHTTPRequestHandler):
                 if self.path == "/api/recommend":
                     from auto_detection import recommend_detection
                     self.send(recommend_detection(image, min_area=params["min_area"], blur=params["blur"],
-                                                  roi=params["roi"], invert=params["invert"]))
+                                                  roi=params["roi"], invert=params["invert"],
+                                                  separate_touching=params["separate_touching"]))
                 else:
                     self.send({"threshold": starting_threshold(image, params["blur"], params["roi"], mode=params["mode"], invert=params["invert"])})
                 return
@@ -232,6 +237,10 @@ class Handler(BaseHTTPRequestHandler):
                            "review_regions": result.get("review_regions", []),
                            "review_count": result.get("review_count", 0),
                            "foreground_diagnostics": result.get("foreground_diagnostics", {}),
+                           "separate_touching": params["separate_touching"],
+                           "separated_count": result.get("separated_count", 0),
+                           "remaining_uncertain_groups": result.get("remaining_uncertain_groups", result.get("uncertain_count", 0)),
+                           "separation_algorithm_version": result.get("separation_algorithm_version"),
                            "width": image.shape[1], "height": image.shape[0], "roi": result["roi"],
                            "images": images, "histogram": {"counts": list(map(int, counts)), "edges": list(map(float, edges))}})
             else:

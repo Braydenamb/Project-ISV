@@ -69,17 +69,17 @@ function syncControls() {
 function resultSummary() {
   const state=current(), data=state?.result;
   const pending=state?.pending || state?.bestPending;
-  const overlaps=(data?.review_regions ?? []).filter(r=>!r.reason?.startsWith("rejected")).length;
+  const overlaps=data?.remaining_uncertain_groups ?? (data?.review_regions ?? []).filter(r=>r.reason?.startsWith("uncertain")).length;
   $("resultTitle").textContent=pending?"Analyzing…":!data?"Choose a photo":overlaps?"Partial count":"Automatic count";
-  $("reviewWarning").textContent=pending?"Updating your result. Please wait before saving.":!data?"Import a photograph to count its grains.":overlaps?"Some grains overlap. Spread them apart and retake the photo.":"Check the highlighted grains before saving.";
+  $("reviewWarning").textContent=pending?"Separating and counting grains…":!data?"Import a photograph to count its grains.":overlaps?"Some overlapping grains are still unclear. This count may be incomplete.":"Grains were counted automatically. Check the highlighted result before saving.";
   $("resultTitle").parentElement.classList.toggle("partial",!pending && overlaps>0);
   $("count").textContent=pending?"—":data?data.particles.length:"—";
   $("overlapCount").textContent=pending?"—":data?overlaps:"—";
-  const scale=state?.params.scale_mm_per_px;
-  const mean=data?.particles.length?data.particles.reduce((sum,p)=>sum+p.area_px2,0)/data.particles.length:NaN;
-  $("sizeLabel").textContent=scale?"Using supplied scale":"Size unavailable";
-  $("sizeSummary").textContent=scale && !pending && Number.isFinite(mean)?`${(mean*scale*scale).toLocaleString(undefined,{maximumSignificantDigits:4})} mm² mean area`:"—";
-  $("addScale").textContent=scale?"Scale details":"Add a scale";
+  const scaled=!!data?.calibration;
+  const mean=data?.particles.length?data.particles.reduce((sum,p)=>sum+(scaled?p.area_mm2:p.area_px2),0)/data.particles.length:NaN;
+  $("sizeSummary").textContent=!pending && Number.isFinite(mean)?`${mean.toLocaleString(undefined,{maximumSignificantDigits:4})} ${scaled?"mm²":"px²"}`:"—";
+  $("addScale").textContent=scaled?"Scale details":"Add a scale";
+  $("sizeChart").hidden=!!pending || !data;
 }
 $("addScale").onclick=()=>{ $("calibration").open=true; $("scaleMmPerPx").focus(); };
 $("technicalTools").addEventListener("toggle",()=>{
@@ -159,13 +159,17 @@ function histogram(data) {
   const svg = $("histogram"); svg.replaceChildren();
   const add = (tag, attrs, text) => { const el=document.createElementNS("http://www.w3.org/2000/svg",tag); Object.entries(attrs).forEach(([k,v])=>el.setAttribute(k,v)); if(text!==undefined)el.textContent=text; svg.append(el); };
   const {counts,edges} = data.histogram;
+  const scale=data.calibration?.mm_per_px;
+  const unit=scale?"mm² · supplied scale":"px²";
+  $("histogramUnit").textContent=`Grain area (${unit}) →`;
+  svg.setAttribute("aria-label",`Size distribution: grain area (${unit}) and grain count`);
   if (!counts.length) { add("text",{x:200,y:100,fill:"#839087"},"No accepted particles"); return; }
-  const max=Math.max(...counts,1), left=40, width=540, top=15, height=165;
+  const step=Math.max(1,Math.ceil(Math.max(...counts)/4)), max=4*step, left=64, width=516, top=15, height=165;
   for(let tick=0;tick<=4;tick++) { const y=top+height-tick*height/4;
     add("line",{x1:left,y1:y,x2:580,y2:y,stroke:"#e8eeea"});
-    add("text",{x:30,y:y+4,"text-anchor":"end",fill:"#839087","font-size":10},(max*tick/4).toFixed(1)); }
+    add("text",{x:54,y:y+5,"text-anchor":"end",fill:"#53645a","font-size":18},(tick*step).toLocaleString()); }
   counts.forEach((n,i)=>add("rect",{x:left+i*width/counts.length+2,y:top+height-n/max*height,width:width/counts.length-4,height:n/max*height,rx:3,fill:"#18876d"}));
-  [0,Math.floor((edges.length-1)/2),edges.length-1].forEach(i=>add("text",{x:left+i/(edges.length-1)*width,y:205,"text-anchor":"middle",fill:"#839087","font-size":10},Math.round(edges[i]).toLocaleString()));
+  [...new Set([0,Math.floor((edges.length-1)/2),edges.length-1])].forEach(i=>add("text",{x:left+i/(edges.length-1)*width,y:205,"text-anchor":i===0?"start":i===edges.length-1?"end":"middle",fill:"#53645a","font-size":18},(scale?edges[i]*scale**2:edges[i]).toLocaleString(undefined,{maximumSignificantDigits:3})));
 }
 function render(data) {
   $("count").textContent=data.particles.length; $("border").textContent=data.border_excluded;
@@ -196,7 +200,7 @@ function render(data) {
   if($("measurementUnit"))$("measurementUnit").textContent=scaled?"Area (mm² · user scale, unverified)":"Area (px²)";
   if($("meanUnit"))$("meanUnit").textContent=scaled?"mm² · user scale, unverified":"px²";
   else if($("mean").previousElementSibling)$("mean").previousElementSibling.textContent=scaled?"Mean area · mm² · user scale, unverified":"Mean area · px²";
-  if($("measurementSummary"))$("measurementSummary").textContent=scaled?"User scale · unverified · histogram remains px²":"Image-space measurements · uncalibrated";
+  if($("measurementSummary"))$("measurementSummary").textContent=scaled?"Supplied scale · unverified":"Area in square pixels";
   const mean=data.particles.reduce((sum,p)=>sum+(scaled?p.area_mm2:p.area_px2),0)/data.particles.length;
   $("mean").textContent=Number.isFinite(mean)?mean.toLocaleString(undefined,{maximumFractionDigits:1}):"—";
   $("results").replaceChildren();

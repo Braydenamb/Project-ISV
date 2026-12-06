@@ -42,11 +42,13 @@ def main():
                 uncertain = sum(not r['reason'].startswith('rejected') for r in result['review_regions'])
                 assert uncertain > 0, 'Seed must exercise a genuinely unresolved group'
                 assert result['review_count'] > uncertain, 'Seed must distinguish noise from overlap'
-                assert page.locator('#overlapCount').inner_text() == str(uncertain)
+                assert page.locator('#overlapCount').inner_text() == str(result['remaining_uncertain_groups'])
                 assert page.locator('#reviewCount').text_content() == str(result['review_count'])
                 assert page.locator('#resultTitle').inner_text() == 'Partial count'
-                assert page.locator('#reviewWarning').inner_text() == 'Some grains overlap. Spread them apart and retake the photo.'
-                assert page.locator('#sizeLabel').inner_text() == 'Size unavailable'
+                assert page.locator('#reviewWarning').inner_text() == 'Some overlapping grains are still unclear. This count may be incomplete.'
+                assert page.locator('#sizeLabel').inner_text() == 'Average grain area'
+                assert 'px²' in page.locator('#sizeSummary').inner_text()
+                assert page.locator('#histogram').is_visible()
                 for selector in ('#detectionMode', '#threshold', '#foregroundDiagnostics', '#reviewDetails',
                                  '#mean', '#autoBestStatus', '[data-view="binary"]', '#overlayLegend'):
                     assert not page.locator(selector).is_visible(), selector
@@ -74,8 +76,8 @@ def main():
                 page.wait_for_function(ready)
                 expected = page.evaluate('current().result.particles.reduce((s,p)=>s+p.area_px2,0)/current().result.particles.length*0.0001')
                 assert expected > 0
-                assert page.locator('#sizeLabel').inner_text() == 'Using supplied scale'
-                assert 'mm² mean area' in page.locator('#sizeSummary').inner_text()
+                assert 'mm²' in page.locator('#sizeSummary').inner_text()
+                assert 'mm²' in page.locator('#histogramUnit').inner_text()
                 page.locator('#save').click()
                 page.wait_for_function('current().saved && !!current().downloadUrl')
                 link = page.locator('#downloadExport')

@@ -2,11 +2,9 @@
 
 **ISV Topic 10 · Photo-analysis application · Classical OpenCV, no pretrained AI.**
 
-Import a JPEG/PNG photograph, let Auto compare Standard and Robust detection,
-inspect the numbered mask and review regions, adjust the ROI/threshold, and
-download a reproducible result bundle. The dashboard runs locally and does not
-request camera permissions in its normal workflow. No CDN or online service is
-needed after installing the Python dependencies.
+Import a JPEG/PNG photograph to automatically separate and count visible grains,
+see their size distribution and download the results. The dashboard runs locally
+and does not request camera permissions in its normal workflow.
 
 The default interface is result-first: **individually counted grains, whether
 overlap makes the result partial, and what to do next**. Normal users do not need
@@ -15,9 +13,9 @@ background totals and diagnostic images are available under Advanced rather
 than competing with the result. The main photo and exported overlay highlight
 counted grains and overlapping groups without painting rejected noise red.
 
-For ordinary use: import a photo, read the result, spread overlapping grains and
-retake when the count is partial, then save/download the result. Physical size
-requires a supplied scale; missing calibration is shown as unavailable, not mm².
+For ordinary use: import a photo, read the count and size distribution, then
+save/download the result. Where boundaries cannot be resolved, the count is
+marked partial. Grain areas are shown in px² unless you supply a physical scale.
 
 This is the **software deliverable**, not a claim that the entire UAS is complete.
 Real-sample ground truth, validated physical calibration, the final PDF, group
@@ -36,7 +34,8 @@ python web_app.py
 
 On Windows, activate with `.venv\Scripts\activate` instead of `source`.
 Tested on Linux/Python 3.14; other operating systems are not verified. Runtime
-dependencies are NumPy, OpenCV and Matplotlib; Playwright is optional for tests.
+dependencies are NumPy, OpenCV and Matplotlib. Install `pytest` only to run the
+test suite; Playwright is optional for browser checks.
 `requirements-tested.txt` records actual development versions, not a guarantee
 that wheels are available for every platform.
 
@@ -51,8 +50,8 @@ Default photographs are in `../foto`; default results are in
 
 1. **Import photos** adds JPEG/PNG copies without modifying the originals.
    Select an existing photo in the library if available.
-2. **Auto choose mode & threshold** initializes each new photo. The displayed
-   recommendation is heuristic, not a measured accuracy percentage.
+2. No settings are required. The dashboard automatically chooses settings,
+   separates touching grains where the image supports it and shows the count.
 3. Compare **Results** and **Original**. Open Advanced for **Accepted mask**,
    **Raw binary** and **Review** when investigating an unexpected result.
    Raw binary shows threshold foreground before object filtering; Accepted mask shows
@@ -62,18 +61,16 @@ Default photographs are in `../foto`; default results are in
    Green outlines identify accepted candidates, not manually verified grains.
 4. Drag a rectangular ROI on the image. Adjust threshold, polarity, minimum
    contour area or smoothing when needed. Reset ROI returns to the full image.
-5. Expand measurements/review details and inspect the histogram. Review totals
-   must not be added to the accepted count. Unresolved groups are withheld from
-   both candidate count and size distribution; one group may contain several
-   grains. Standard reports these groups without forced separation. Robust
-   attempts conservative separation using isolated-grain evidence and retains
-   groups for review when a defensible split is unavailable.
+5. Read the **Size distribution** next to the photo, or open **Individual grain
+   sizes** for the table. Unresolved material stays out of both the count and
+   size distribution; one unresolved group can contain several grains.
 6. Optionally supply a pixel-to-mm scale and reference description. This only
    performs `area_mm² = area_px² × scale²`; it does **not** validate calibration.
-   Keep the acquisition plane, magnification and resolution fixed. Default areas
-   and histogram stay in px². Never present user-scale values as calibrated data
+   Keep the acquisition plane, magnification and resolution fixed. The displayed
+   chart follows the selected units; the exported histogram stays in px².
+   Never present user-scale values as calibrated data
    without independent reference measurements and uncertainty analysis.
-7. **Save results**, then **Download export** for the ZIP. It includes the source
+7. **Save results**, then **Download results** for the ZIP. It includes the source
    image, masks, overlay, CSV/JSON measurements, histogram and dashboard snapshot.
    Changing analysis settings invalidates the previous download link.
 

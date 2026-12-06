@@ -110,6 +110,7 @@ def main():
                 assert page.evaluate("window.posts.filter(p=>p.path==='/api/recommend').length") == 2
                 # Explicit retry can choose both parameters on the existing photo.
                 page.evaluate("window.held=false")
+                page.locator("#technicalTools > summary").click()
                 page.locator("#autoBest").click()
                 page.wait_for_function("window.held")
                 assert page.locator("#save").is_disabled()

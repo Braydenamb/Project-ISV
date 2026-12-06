@@ -1,5 +1,20 @@
 # Final software verification
 
+## Automatic separation and size distribution — 2026-12-06
+
+Photo analysis now attempts separation in both modes without user input. The
+default screen shows count, average area, and size distribution; the individual
+sizes table and download use the same counted instances. Unresolved group
+counts refer to source groups rather than every leftover watershed fragment.
+
+On a user-supplied dense photo, the browser showed 207 counted candidates,
+including 92 separated candidates, and 27 groups still unresolved. The result
+photo and chart were inspected visually. The downloaded mask had 207 connected
+components; CSV rows, JSON measurements and histogram frequency totals agreed.
+This checks result consistency, not the true number or areas of physical grains.
+The Python suite passed (75 tests plus 13 subtests), and the focused results
+browser check passed, including import, scale, download, and mobile layout.
+
 Observed on 2026-12-03, Linux, Python 3.14. This verifies software behavior only,
 not real-sample accuracy, physical calibration or complete academic submission.
 
