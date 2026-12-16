@@ -542,6 +542,9 @@ async function loadLibrary() {
     const response=await fetch("/api/session",{method:"POST"});
     if(!response.ok)throw new Error("Could not start a browser session.");
     $("cameraControls").hidden=true;
+    $("importPhotos").disabled=true;
+    $("uploadStatus").textContent="Online demo: the included sample photos are available. Photo uploads are not enabled.";
+    $("save").hidden=true;
   }
   return api("/api/photos");
 }
