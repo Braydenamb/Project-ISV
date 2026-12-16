@@ -3,7 +3,8 @@ const $ = id => document.getElementById(id);
 const canvas = $("viewer"), ctx = canvas.getContext("2d");
 let photos = [], active = 0, view = "overlay", revision = 0, selectionRevision = 0, drag = null;
 const states = new Map();
-const cameraEnabled = new URLSearchParams(location.search).get("camera") === "1";
+const localHost = location.hostname === "127.0.0.1" || location.hostname === "localhost";
+const cameraEnabled = localHost && new URLSearchParams(location.search).get("camera") === "1";
 $("cameraControls").hidden = !cameraEnabled;
 let photoBusy = false, cameraBusy = false, previewRevision = 0;
 let cameraStream = null, cameraSession = 0, cameraTimer, cameraStarting = false, cameraSaving = false;
@@ -21,6 +22,12 @@ const activeIndex = () => photos.findIndex(photo=>photo.id===active);
 function status(message, kind = "") { $("status").textContent = message; $("status").className = kind; }
 async function api(path, body) {
   const response = await fetch(path, body ? {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)} : {});
+  if(response.ok && response.headers.get("content-type")?.includes("application/zip")) {
+    const blob=await response.blob();
+    const link=document.createElement("a");link.href=URL.createObjectURL(blob);link.download="grain-analysis.zip";link.click();
+    setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+    return {output:"Downloaded",download_url:null};
+  }
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || "Request failed");
   return data;
@@ -530,7 +537,15 @@ if($("helpOpen"))$("helpOpen").onclick=()=>$("helpDialog").showModal();
 if($("helpClose"))$("helpClose").onclick=()=>$("helpDialog").close();
 canvas.tabIndex=0;canvas.setAttribute("aria-keyshortcuts","+ - ArrowLeft ArrowRight S");
 canvas.setAttribute("aria-label","Photo analysis preview. Drag to select ROI. Plus or minus adjusts threshold; left or right changes photo; S saves. Reset ROI uses the Reset button.");
-api("/api/photos").then(data=>{photos=data.photos;$("photoCount").textContent=photos.length;if(photos.length&&!cameraStream&&!sdkActive&&!cameraStarting)select(photos[0].id);else if(!photos.length){
+async function loadLibrary() {
+  if(!localHost){
+    const response=await fetch("/api/session",{method:"POST"});
+    if(!response.ok)throw new Error("Could not start a browser session.");
+    $("cameraControls").hidden=true;
+  }
+  return api("/api/photos");
+}
+loadLibrary().then(data=>{photos=data.photos;$("photoCount").textContent=photos.length;if(photos.length&&!cameraStream&&!sdkActive&&!cameraStarting)select(photos[0].id);else if(!photos.length){
   states.set(-1,{params:{mode:cameraEnabled?"classic":"robust",threshold:127,min_area:30,blur:5,invert:false,roi:null},saved:false,result:null});active=-1;syncControls();
   status(cameraEnabled?"No photos found. Start live camera to count grains.":"No photos yet. Import a photograph to begin.");$("previous").disabled=$("next").disabled=true;
 }}).catch(error=>status(error.message,"error"));
