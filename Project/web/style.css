@@ -255,6 +255,9 @@ body:not(.technical-mode) .technical-only { display: none !important; }
 .technical-fields > p { margin: 8px 0 12px; }
 .technical-summary { font-size: 11px; color: var(--muted); margin: 16px 0; }
 #technicalTools { margin-top: 16px; border-top: 1px solid var(--line); }
+.roi-fields { border: 0; border-top: 1px solid var(--line); padding: 12px 0 0; margin: 16px 0 0; }
+.roi-fields label { display: block; margin-top: 8px; }
+.roi-fields button { margin-top: 12px; }
 body:not(.technical-mode) canvas { cursor: default; touch-action: auto; }
 @media (max-width: 680px) {
  .count-summary { grid-template-columns: 1fr 1fr; gap: 20px 12px; }

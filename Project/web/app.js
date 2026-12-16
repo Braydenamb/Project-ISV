@@ -64,6 +64,9 @@ function syncControls() {
   $("autoBestStatus").textContent=current().bestMessage ?? "Auto chooses mode and threshold once for each new photo.";
   $("save").disabled=!current().result || !!current().pending || !!current().bestPending;
   $("roiLabel").textContent = p.roi ? `ROI: ${p.roi.join(", ")} (original pixels)` : "ROI: full image";
+  const roi=p.roi ?? [0,0,current().result?.width ?? "",current().result?.height ?? ""];
+  ["roiX","roiY","roiW","roiH"].forEach((id,i)=>{$(id).value=roi[i];$(id).removeAttribute("aria-invalid");});
+  $("roiStatus").textContent="Enter a rectangle within the image.";
 }
 // Primary status is derived from the active result, never from diagnostic rejection totals.
 function resultSummary() {
@@ -239,6 +242,16 @@ $("detectionMode").onchange=event=>{
 };
 $("invert").onchange=event=>{current().params.invert=event.target.checked;changed();};
 $("reset").onclick=()=>{current().params.roi=null;changed();};
+$("roiApply").onclick=()=>{
+  const data=current()?.result, fields=["roiX","roiY","roiW","roiH"].map(id=>$(id));
+  if(!data)return;
+  const values=fields.map(field=>field.value===""?NaN:Number(field.value)), [x,y,w,h]=values;
+  const valid=values.map((v,i)=>Number.isInteger(v) && (i<2?v>=0:v>0));
+  if(valid.every(Boolean)){if(x+w>data.width)valid[2]=false;if(y+h>data.height)valid[3]=false;}
+  fields.forEach((field,i)=>field.setAttribute("aria-invalid",String(!valid[i])));
+  if(valid.some(v=>!v)){$("roiStatus").textContent=`Enter whole numbers within ${data.width} × ${data.height} pixels.`;fields[valid.indexOf(false)].focus();return;}
+  $("roiStatus").textContent="Region applied.";current().params.roi=values;changed();
+};
 $("save").onclick=save;
 $("previous").onclick=()=>{if(photos.length)select(photos[(activeIndex()-1+photos.length)%photos.length].id);};
 $("next").onclick=()=>{if(photos.length)select(photos[(activeIndex()+1)%photos.length].id);};
@@ -507,10 +520,12 @@ if($("photoUpload"))$("photoUpload").onchange=importPhotos;
 if($("applyScale"))$("applyScale").onclick=()=>{
   if(!current())return;
   const value=Number($("scaleMmPerPx").value), reference=$("scaleReference").value.trim();
-  if(!Number.isFinite(value)||value<=0||!reference){$("calibrationStatus").textContent="Enter a positive mm/pixel scale and describe the measured reference. No scale was applied.";return;}
+  const invalidScale=!Number.isFinite(value)||value<=0||value>1000000, invalidReference=!reference||reference.length>200;
+  $("scaleMmPerPx").setAttribute("aria-invalid",String(invalidScale));$("scaleReference").setAttribute("aria-invalid",String(invalidReference));
+  if(invalidScale||invalidReference){$("calibrationStatus").textContent="Enter a positive mm/pixel scale no greater than 1,000,000 and describe the measured reference. No scale was applied.";(invalidScale?$("scaleMmPerPx"):$("scaleReference")).focus();return;}
   current().params.scale_mm_per_px=value;current().params.scale_reference=reference;changed();
 };
-if($("clearScale"))$("clearScale").onclick=()=>{if(!current())return;delete current().params.scale_mm_per_px;delete current().params.scale_reference;changed();};
+if($("clearScale"))$("clearScale").onclick=()=>{if(!current())return;$("scaleMmPerPx").removeAttribute("aria-invalid");$("scaleReference").removeAttribute("aria-invalid");delete current().params.scale_mm_per_px;delete current().params.scale_reference;changed();};
 if($("helpOpen"))$("helpOpen").onclick=()=>$("helpDialog").showModal();
 if($("helpClose"))$("helpClose").onclick=()=>$("helpDialog").close();
 canvas.tabIndex=0;canvas.setAttribute("aria-keyshortcuts","+ - ArrowLeft ArrowRight S");

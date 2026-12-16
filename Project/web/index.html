@@ -73,6 +73,13 @@
           <div class="range-labels"><span>0 · Dark</span><span>255 · Light</span></div>
           <p id="thresholdHelp" class="muted small">Aim for one outline per object. Manual edits take priority over auto selection.</p>
           <button id="auto" class="wide">Auto threshold · current mode</button>
+          <fieldset class="roi-fields"><legend>Region of interest (original pixels)</legend>
+            <label for="roiX">X</label><input id="roiX" type="number" min="0" step="1" aria-describedby="roiStatus">
+            <label for="roiY">Y</label><input id="roiY" type="number" min="0" step="1" aria-describedby="roiStatus">
+            <label for="roiW">Width</label><input id="roiW" type="number" min="1" step="1" aria-describedby="roiStatus">
+            <label for="roiH">Height</label><input id="roiH" type="number" min="1" step="1" aria-describedby="roiStatus">
+            <button id="roiApply">Apply region</button><p id="roiStatus" class="small muted" role="status">Enter a rectangle within the image.</p>
+          </fieldset>
           <details id="advanced"><summary>Fine tuning</summary><div class="advanced-fields">
             <label for="minimum">Minimum area (px²)</label><input id="minimum" type="number" min="0" step="10" value="374">
             <label for="blur">Noise smoothing</label><select id="blur"><option value="0">None</option><option value="3">Gaussian · 3 × 3</option><option value="5" selected>Gaussian · 5 × 5</option><option value="7">Gaussian · 7 × 7</option></select>
@@ -82,8 +89,8 @@
           </div></details>
           <details id="calibration"><summary>Physical scale <span class="badge">Optional</span></summary><div class="advanced-fields">
             <p class="muted small">Supply a measured scale from the same imaging setup. This does not calibrate the camera automatically.</p>
-            <label for="scaleMmPerPx">Millimetres per pixel</label><input id="scaleMmPerPx" type="number" step="any" min="0.000000000001" placeholder="e.g. 0.01" inputmode="decimal">
-            <label for="scaleReference">Scale reference / method</label><input id="scaleReference" type="text" maxlength="200" placeholder="e.g. stage micrometer, same magnification">
+            <label for="scaleMmPerPx">Millimetres per pixel</label><input id="scaleMmPerPx" type="number" step="any" min="0.000000000001" max="1000000" aria-describedby="calibrationStatus" placeholder="e.g. 0.01" inputmode="decimal">
+            <label for="scaleReference">Scale reference / method</label><input id="scaleReference" type="text" maxlength="200" aria-describedby="calibrationStatus" placeholder="e.g. stage micrometer, same magnification">
             <div class="button-row"><button id="applyScale">Apply scale</button><button id="clearScale">Clear</button></div>
             <p id="calibrationStatus" class="small muted" role="status">Uncalibrated · user scale unverified</p>
           </div></details>

@@ -56,6 +56,23 @@ def main():
                 assert 'threshold' not in page.locator('body').inner_text().lower()
                 page.locator('#technicalTools > summary').click()
                 assert page.locator('#detectionMode').is_visible()
+                page.locator('#roiX').fill('10')
+                page.locator('#roiY').fill('20')
+                page.locator('#roiW').fill('300')
+                page.locator('#roiH').fill('200')
+                page.locator('#roiApply').focus()
+                page.keyboard.press('Enter')
+                page.wait_for_function(ready)
+                assert page.evaluate('current().params.roi') == [10, 20, 300, 200]
+                page.locator('#roiW').fill('9999')
+                page.locator('#roiApply').focus()
+                page.keyboard.press('Enter')
+                assert page.locator('#roiW').get_attribute('aria-invalid') == 'true'
+                assert page.evaluate('current().params.roi') == [10, 20, 300, 200]
+                page.locator('#reset').click()
+                page.wait_for_function(ready)
+                assert page.locator('#roiX').input_value() == '0'
+                assert page.locator('#roiW').input_value() == '520'
                 page.locator('#foregroundDiagnostics').wait_for(state='visible')
                 page.locator('[data-view="binary"]').click()
                 page.wait_for_function('viewer.dataset.ready==="true"')
@@ -70,10 +87,17 @@ def main():
                 assert page.locator('#resultTitle').inner_text() == 'Partial count'
                 page.locator('#addScale').click()
                 assert page.locator('#scaleMmPerPx').is_visible()
+                page.locator('#scaleMmPerPx').fill('1000001')
+                page.locator('#scaleReference').fill('Measured reference')
+                page.locator('#applyScale').click()
+                assert page.locator('#scaleMmPerPx').get_attribute('aria-invalid') == 'true'
+                assert page.locator('#resultTitle').inner_text() != 'Analyzing…'
+                assert not page.locator('#save').is_disabled()
                 page.locator('#scaleMmPerPx').fill('0.01')
                 page.locator('#scaleReference').fill('Measured reference')
                 page.locator('#applyScale').click()
                 page.wait_for_function(ready)
+                assert page.locator('#scaleMmPerPx').get_attribute('aria-invalid') == 'false'
                 expected = page.evaluate('current().result.particles.reduce((s,p)=>s+p.area_px2,0)/current().result.particles.length*0.0001')
                 assert expected > 0
                 assert 'mm²' in page.locator('#sizeSummary').inner_text()
