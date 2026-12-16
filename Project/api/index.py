@@ -125,7 +125,7 @@ def photo_info(identifier, key):
     except (ValueError, TypeError, AttributeError):
         raise ValueError("Unknown photo") from None
     with database() as conn:
-        row = conn.execute("SELECT name,image FROM grain_photos WHERE id=%s AND owner_hash=%s", (photo_id, key)).fetchone()
+        row = conn.execute("SELECT name,image FROM grain_photos WHERE id=%s AND owner_hash IN (%s,%s)", (photo_id, key, "public")).fetchone()
     if not row:
         raise LookupError("Unknown photo")
     raw = bytes(row[1])
@@ -168,7 +168,7 @@ def photos(request: Request):
         if not os.environ.get("DATABASE_URL"):
             return json_response({"folder": "Public samples", "photos": result, "warnings": []})
         with database() as conn:
-            rows = conn.execute("SELECT id,name,image FROM grain_photos WHERE owner_hash=%s ORDER BY created_at,id", (key,)).fetchall()
+            rows = conn.execute("SELECT id,name,image FROM grain_photos WHERE owner_hash IN (%s,%s) ORDER BY created_at,id", (key, "public")).fetchall()
         for identifier, name, raw in rows:
             image = cv2.imdecode(np.frombuffer(bytes(raw), np.uint8), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
             if image is not None:
